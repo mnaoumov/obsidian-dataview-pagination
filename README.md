@@ -76,7 +76,7 @@ Run `npm run check` to run release checks and reproduce the Community directory 
 
 By default, debug messages for this plugin (id: `dataview-pagination`) are hidden.
 
-If you need to enable them refer to the [documentation](https://mnaoumov.dev/obsidian-lib/guides/debugging/).
+If you need to enable them, refer to the [documentation](https://mnaoumov.dev/obsidian-lib/guides/debugging/).
 
 ## Changelog
 
