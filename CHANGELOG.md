@@ -1,5 +1,29 @@
 # CHANGELOG
 
+## 1.1.0
+
+This release has 3 new features, 1 fix and 7 documentation changes. 5 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
+
+### New
+
+- announce page changes to screen readers and label the pager controls
+- optionally scroll the view top into sight after a page change
+- pager placement setting, below, above or both
+
+### Fixed
+
+- **deps:** float @mnaoumov/typescript-dev-toolkit to ^11.1.2
+
+### Documentation
+
+- sign the license as Michael Naumov
+- **readme:** add the missing comma to the Debugging section
+- write command names as one code span
+- **readme:** recapture the mobile screenshots with the Controls position setting
+- say the Open demo vault command is desktop-only
+- **readme:** refresh the See also section with Bases Plus
+- **readme:** switch to the plugin badge line
+
 ## 1.0.1
 
 This release has 1 fix and 5 documentation changes. 9 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.

@@ -1,6 +1,6 @@
 {
   "name": "dataview-pagination",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Adds pagination to Dataview tables and lists.",
   "type": "module",
   "main": "main.js",
