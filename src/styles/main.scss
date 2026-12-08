@@ -24,6 +24,15 @@
   gap: var(--size-4-2);
 }
 
+/*
+ * Dataview wraps the first page it draws in a scroll container and the later ones not, so the table's margins would
+ * collapse through the content on one render and not on the next, and the pager would jump 8px. A block formatting
+ * context keeps them inside on every render.
+ */
+.dataview-pagination-content {
+  display: flow-root;
+}
+
 /* Read out by screen readers only; the visible summary sits in each pager. */
 .dataview-pagination-status {
   position: absolute;
