@@ -56,10 +56,18 @@ interface PaginationSettingsHost {
 }
 
 /**
- * The README film shape: 1200x720 CSS pixels.
+ * The README film shape: 1200x720 CSS pixels, shot at scale 2 so it stays sharp on a high-density screen.
  */
 const WIDTH_IN_PIXELS = 1200;
 const HEIGHT_IN_PIXELS = 720;
+const SCALE = 2;
+
+/**
+ * Where the pointer rests between clicks: the empty right margin of the note, so no button keeps a hover state or
+ * its tooltip.
+ */
+const POINTER_REST_X = 1100;
+const POINTER_REST_Y = 400;
 
 const FILMS_DIRECTORY = join(process.cwd(), 'demo-films');
 const FILM_NAME = 'page-through';
@@ -152,7 +160,7 @@ beforeAll(async () => {
 
 describe('desktop demo film', () => {
   it('page-through - a 120-row table read ten rows at a time', async () => {
-    const film = await startFilm({ filmsFolder: FILMS_DIRECTORY, name: FILM_NAME, theme: 'dark' });
+    const film = await startFilm({ filmsFolder: FILMS_DIRECTORY, name: FILM_NAME, scale: SCALE, theme: 'dark' });
 
     await film.shot(await shoot(), { caption: 'A 120-row Dataview table, ten rows a page', hold: 2 });
 
@@ -174,25 +182,26 @@ describe('desktop demo film', () => {
 });
 
 /**
- * Clicks a button of the pager the way a user does, then moves the focus off it, so no focus ring differs
- * between two frames of the same page.
+ * Clicks a button of the pager the way a user does, then moves the focus and the pointer off it, so no focus ring,
+ * hover state or tooltip differs between two frames of the same page.
  *
  * @param label - The button text.
  */
 async function clickPagerButton(label: string): Promise<void> {
   await evalInObsidian({
-    async callback({ app, buttonLabel, lib: { clickElement }, pagerSelector }): Promise<void> {
+    async callback({ app, buttonLabel, lib: { clickElement, moveMouse }, pagerSelector, restX, restY }): Promise<void> {
       const pagerEl = app.workspace.getMostRecentLeaf()?.view.containerEl.querySelector(pagerSelector);
       const buttonEl = [...(pagerEl?.querySelectorAll<HTMLButtonElement>(':scope .dataview-pagination-navigation button') ?? [])].find((el) => el.textContent === buttonLabel);
       if (!buttonEl) {
         throw new Error(`No ${buttonLabel} button.`);
       }
       await clickElement({ element: buttonEl });
+      await moveMouse({ x: restX, y: restY });
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
     },
-    input: { buttonLabel: label, pagerSelector: PAGER_SELECTOR },
+    input: { buttonLabel: label, pagerSelector: PAGER_SELECTOR, restX: POINTER_REST_X, restY: POINTER_REST_Y },
     vaultPath: vaultPath()
   });
 }
@@ -213,14 +222,15 @@ async function shoot(): Promise<Uint8Array> {
   await sleepInNode(SETTLE_DELAY_IN_MILLISECONDS);
 
   const bytes = await captureObsidianScreenshot({
-    heightInPixels: HEIGHT_IN_PIXELS,
+    deviceScaleFactor: SCALE,
+    heightInPixels: HEIGHT_IN_PIXELS * SCALE,
     vaultPath: vaultPath(),
-    widthInPixels: WIDTH_IN_PIXELS
+    widthInPixels: WIDTH_IN_PIXELS * SCALE
   });
 
   expect(readPngDimensions(bytes)).toStrictEqual({
-    heightInPixels: HEIGHT_IN_PIXELS,
-    widthInPixels: WIDTH_IN_PIXELS
+    heightInPixels: HEIGHT_IN_PIXELS * SCALE,
+    widthInPixels: WIDTH_IN_PIXELS * SCALE
   });
 
   return bytes;
