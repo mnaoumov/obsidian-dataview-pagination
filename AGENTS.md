@@ -17,6 +17,11 @@ The stylesheet hides `Dataview`'s result count in the table heading while a view
 
 `Dataview` only, pagination only, global settings only. The reasoning, and what was found about Datacore, Bases and Markdown tables, is recorded in the task that created this plugin. `Datacore` pages by default and core Bases tables are virtualized.
 
+## The documentation site
+
+- **`https://mnaoumov.dev/obsidian-dataview-pagination/` is the demo vault, built by `npm run docs:build`** (`@mnaoumov/obsidian-dev-toolkit`'s `buildPluginDocsSite`, configured in `scripts/docs-site-config.ts`). `00 Start.md` is the index and every other root note a guide page, so the README's `More:` and Documentation links point at `guides/<slug>/`, the slug being the note name without its number. Rename a note and those links break.
+- **`.github/workflows/build-pages.yml` deploys it** on a published release and on a manual dispatch from `main` (`gh workflow run build-pages.yml --ref main`). Pages takes its source from `GitHub Actions`. The build owns `docs/src/content/docs/index.md`, `guides/`, `vault/`, `docs/public/vault-files/` and `docs/public/og/`, all gitignored.
+
 ## Validation
 
 The standard gate, plus `npm run test:integration:desktop` and `npm run test:integration:android`, whose suites download `Dataview` 0.5.70 from its `GitHub` release into the test vault. Both need network access, and the Android one boots the shared `obsidian_test` AVD. The Android suite only proves that a DQL table pages on a phone; page size, jump to page, refresh and the error fallback are covered on desktop. `src/dataview-api.ts` narrows the adapter's `@mnaoumov/obsidian-dataview` type to the members the patches use, for the reasons its TSDoc gives (the upstream type is a class the test fakes cannot implement, and its `execute` and `query` types are wider than the patches handle).
