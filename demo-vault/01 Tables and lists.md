@@ -29,6 +29,10 @@ const rows = Array.from({ length: 120 }, (_, index) => [index + 1, (index + 1) *
 dv.table(['Number', 'Square'], rows);
 ```
 
+## When the notes change
+
+When a note a view reads changes, `Dataview` draws the view again, and it stays on the page you were reading. If that page no longer exists because the result got shorter, it shows the last page instead.
+
 ## What stays as it was
 
 `TASK` and `CALENDAR` queries are not paged. A query with an error shows `Dataview`'s own message.
