@@ -4,43 +4,71 @@
 
 Adds pagination to [Dataview](https://community.obsidian.md/plugins/dataview) tables and lists, so a query with thousands of results stays fast and readable.
 
-It needs `Dataview` installed and enabled.
+<!-- markdownlint-disable MD033 -->
+
+<a href="https://github.com/mnaoumov/obsidian-dataview-pagination/blob/HEAD/images/films/page-through.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/mnaoumov/obsidian-dataview-pagination/HEAD/images/films/page-through.png"><img src="images/films/page-through.gif" alt="A 120-row Dataview table shown ten rows a page: Next goes to page 2, Last to page 12, and First back to page 1" width="600"></picture></a>
+
+<!-- markdownlint-enable MD033 -->
+
+- Every DQL `TABLE` and `LIST` and every `dv.table` and `dv.list` view shows one page at a time.
+- First, Previous, page numbers, Next and Last, a page-size dropdown, a jump-to-page box and the total count.
+- Page controls below the view, above it, or both.
+- Short results, `TASK` and `CALENDAR` queries stay exactly as they were.
+
+## Quick start
+
+1. Install the plugin from [the official Community Plugins repository](https://community.obsidian.md/plugins/dataview-pagination) and enable it, with `Dataview` installed and enabled too.
+2. Open any note with a `Dataview` table or list of more than 25 results: page controls appear under it.
+3. Open the plugin's settings to choose the page sizes and where the controls go.
+
+The documentation is an interactive demo vault, with tables and lists of 120 rows to page through. You can open it by:
+
+1. [Browsing it online](https://mnaoumov.dev/obsidian-dataview-pagination/), with nothing installed.
+2. Running the `Dataview Pagination: Open demo vault` command, on desktop.
+3. Downloading `dataview-pagination-demo-vault.zip` from the [Releases](https://github.com/mnaoumov/obsidian-dataview-pagination/releases).
+
+## Feature tour
+
+### Paged tables and lists
+
+A long `Dataview` result renders every row at once, which is slow to draw and hard to read. This plugin shows one page of a DQL `TABLE` or `LIST`, or of a `dv.table` or `dv.list` view, with controls to move between pages, change the page size or jump to a page. When the notes change and the view refreshes, it stays on the page you were reading.
 
 <!-- markdownlint-disable MD033 -->
 
 <a href="https://github.com/mnaoumov/obsidian-dataview-pagination/blob/HEAD/images/screenshots/screenshot-desktop-1.png"><img src="images/screenshots/screenshot-desktop-1.png" alt="Every Dataview table and list gets page controls" width="600"></a>
 
-<details>
-<summary>More screenshots</summary>
+<!-- markdownlint-enable MD033 -->
 
-<div>
+More: [Tables and lists](https://mnaoumov.dev/obsidian-dataview-pagination/guides/tables-and-lists/)
+
+### Settings
+
+The page sizes are your own comma-separated list, and the first one is the default. The controls go below each view, above it, or in both places, and a page change can scroll the view's first row back into sight.
+
+<!-- markdownlint-disable MD033 -->
+
 <a href="https://github.com/mnaoumov/obsidian-dataview-pagination/blob/HEAD/images/screenshots/screenshot-desktop-2.png"><img src="images/screenshots/screenshot-desktop-2.png" alt="Choose the page sizes and when the controls appear" width="600"></a>
-<a href="https://github.com/mnaoumov/obsidian-dataview-pagination/blob/HEAD/images/screenshots/screenshot-mobile-1.png"><img src="images/screenshots/screenshot-mobile-1.png" alt="Every Dataview table and list gets page controls" width="270"></a>
-<a href="https://github.com/mnaoumov/obsidian-dataview-pagination/blob/HEAD/images/screenshots/screenshot-mobile-2.png"><img src="images/screenshots/screenshot-mobile-2.png" alt="Choose the page sizes and when the controls appear" width="270"></a>
-</div>
-
-</details>
 
 <!-- markdownlint-enable MD033 -->
 
-## What it does
+More: [Settings](https://mnaoumov.dev/obsidian-dataview-pagination/guides/settings/)
 
-1. Pages every DQL `TABLE` and `LIST` and every `dv.table` and `dv.list` view.
-2. Adds First, Previous, page numbers, Next and Last, a page-size dropdown, a jump-to-page box and the total count, below the view, above it, or both.
-3. Keeps your place when the vault changes and the view refreshes, and can scroll back to the top of the view after a page change.
-4. Leaves `TASK` and `CALENDAR` queries, and results that fit on one page, exactly as they were.
+### What stays as it was
 
-## Demo vault
+`TASK` and `CALENDAR` queries are not paged, and a result that fits on one page looks exactly as it does without the plugin. A query with an error shows `Dataview`'s own message.
 
-**The documentation is a demo vault.** Every feature has a note that explains what it does and why you would want it, with a button you can press to watch it happen.
+More: [Tables and lists](https://mnaoumov.dev/obsidian-dataview-pagination/guides/tables-and-lists/)
 
-**[Start reading here](<./demo-vault/00 Start.md>)** — it is plain markdown, so it works on `GitHub` with nothing installed.
+## Documentation
 
-A copy of the vault ships with every release. You can access it via any of the following:
-
-1. Running the `Dataview Pagination: Open demo vault` command, on desktop. The command is not available on mobile, so use the next option there.
-2. Downloading `dataview-pagination-demo-vault.zip` from the [Releases](https://github.com/mnaoumov/obsidian-dataview-pagination/releases). It unzips into a single `dataview-pagination-demo-vault-<version>` folder.
-3. Browsing its source in [`demo-vault/`](./demo-vault/README.md) in this repository.
+- [Documentation](https://mnaoumov.dev/obsidian-dataview-pagination/): the demo vault as a website.
+- [Tables and lists](https://mnaoumov.dev/obsidian-dataview-pagination/guides/tables-and-lists/): what is paged, the page controls, and what stays as it was.
+- [Settings](https://mnaoumov.dev/obsidian-dataview-pagination/guides/settings/): every option.
+- [Debugging](https://mnaoumov.dev/obsidian-lib/guides/debugging/): debug messages for this plugin (id: `dataview-pagination`) are hidden by default.
+- [Development checks](https://github.com/mnaoumov/obsidian-dataview-pagination/blob/HEAD/CONTRIBUTING.md): run `npm run check` to run the release checks and the Community directory scanner locally.
+- [Changelog](https://github.com/mnaoumov/obsidian-dataview-pagination/blob/HEAD/CHANGELOG.md)
+- [Contributing](https://github.com/mnaoumov/obsidian-dataview-pagination/blob/HEAD/CONTRIBUTING.md)
+- [Beta versions](https://github.com/mnaoumov/obsidian-dataview-pagination/releases): install the latest beta with [BRAT](https://community.obsidian.md/plugins/obsidian42-brat), by clicking [Install via BRAT](https://intradeus.github.io/http-protocol-redirector?r=obsidian://brat?plugin=https://github.com/mnaoumov/obsidian-dataview-pagination).
 
 ## See also
 
@@ -55,36 +83,6 @@ A copy of the vault ships with every release. You can access it via any of the f
 | [QueryDash](https://community.obsidian.md/plugins/querydash) | New Bases views with search, sorting and pagination | Different renderer; pages `Dataview`, not Bases |
 
 Last searched for similar plugins on 2026-11-26.
-
-## Installation
-
-The plugin is available in [the official Community Plugins repository](https://community.obsidian.md/plugins/dataview-pagination).
-
-### Beta versions
-
-To install the latest beta release of this plugin (regardless if it is available in [the official Community Plugins repository](https://community.obsidian.md) or not), follow these steps:
-
-1. Ensure you have the [BRAT plugin](https://community.obsidian.md/plugins/obsidian42-brat) installed and enabled.
-2. Click [Install via BRAT](https://intradeus.github.io/http-protocol-redirector?r=obsidian://brat?plugin=https://github.com/mnaoumov/obsidian-dataview-pagination).
-3. An Obsidian pop-up window should appear. In the window, click the `Add plugin` button once and wait a few seconds for the plugin to install.
-
-## Development checks
-
-Run `npm run check` to run release checks and reproduce the Community directory scanner's findings locally with `check-plugin --scanner`. See [CONTRIBUTING](./CONTRIBUTING.md) for setup. The scanner needs network access and installs its linters on each run, which can take a few minutes.
-
-## Debugging
-
-By default, debug messages for this plugin (id: `dataview-pagination`) are hidden.
-
-If you need to enable them, refer to the [documentation](https://mnaoumov.dev/obsidian-lib/guides/debugging/).
-
-## Changelog
-
-All notable changes to this project will be documented in the [CHANGELOG](./CHANGELOG.md).
-
-## Contributing
-
-Contributions are welcome — see [CONTRIBUTING](./CONTRIBUTING.md) to get set up.
 
 ## Support
 
