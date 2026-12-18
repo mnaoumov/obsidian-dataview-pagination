@@ -2,7 +2,15 @@
 
 ## 1.2.0
 
-This release has 3 documentation changes. 8 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
+This release has 1 new feature, 1 fix and 3 documentation changes. 8 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
+
+### New
+
+- the update notice in the settings links straight to the repository changelog
+
+### Fixed
+
+- keep the pager in place after the first page change, instead of moving up 8px
 
 ### Documentation
 
