@@ -136,8 +136,10 @@ beforeAll(async () => {
   });
 
   await evalInObsidian({
-    async callback({ app, notePath }): Promise<void> {
-      app.vault.setConfig('showInlineTitle', false);
+    async callback({ app, lib: { useVaultConfig }, notePath }): Promise<void> {
+      // Set through the harness rather than `vault.setConfig`, so a late `vault.reloadConfig` cannot undo it before the
+      // first frame.
+      await useVaultConfig({ values: { showInlineTitle: false } });
       app.updateInlineTitleDisplay();
       // The vault switcher would show the harness's generated `temp-vault-XXXXXX` name.
       const style = createEl('style');
