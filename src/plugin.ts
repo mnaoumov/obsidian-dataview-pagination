@@ -23,6 +23,7 @@ export class Plugin extends PluginBase {
 
     this.addChild(
       new PluginSettingsTabComponent({
+        gitHubRepo: 'mnaoumov/obsidian-dataview-pagination',
         plugin: this,
         pluginSettingsTab: new PluginSettingsTab({
           plugin: this,

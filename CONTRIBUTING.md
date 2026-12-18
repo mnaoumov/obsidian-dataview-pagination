@@ -41,7 +41,7 @@ npm run build
 
 - `npm run dev` — Build in watch mode for development
 - `npm run build` — Production build
-- `npm run version` — Bump version and update `manifest.json` / `versions.json`
+- `npm run release` — Bump version and update `manifest.json` / `versions.json`
 - `npm run gate` — Run every check the release runs (format, spelling, Markdown, build, lint, tests), before committing
 - `npm run check` — Run release checks and the Community directory scanner locally through `check-plugin --scanner`. Review its findings before submitting or releasing the plugin; the scanner needs network access and installs its linters on each run, which can take a few minutes.
 - `npm run lint` — Run linter
@@ -53,7 +53,7 @@ npm run build
 
 ## Demo vault
 
-`demo-vault/` is this plugin's documentation: a real Obsidian vault whose notes explain each feature and demonstrate it with `code-button`s that run TypeScript through [CodeScript Toolkit](https://github.com/mnaoumov/obsidian-codescript-toolkit). `npm run version` archives it into the `GitHub` release, injecting the freshly built plugin and the `demo-vault-helper` bootstrap plugin into the archived copy — so nothing plugin-related is committed under `demo-vault/.obsidian/plugins/`.
+`demo-vault/` is this plugin's documentation: a real Obsidian vault whose notes explain each feature and demonstrate it with `code-button`s that run TypeScript through [CodeScript Toolkit](https://github.com/mnaoumov/obsidian-codescript-toolkit). `npm run release` archives it into the `GitHub` release, injecting the freshly built plugin and the `demo-vault-helper` bootstrap plugin into the archived copy — so nothing plugin-related is committed under `demo-vault/.obsidian/plugins/`.
 
 When you add a user-facing feature, add or update its note in the same change.
 
