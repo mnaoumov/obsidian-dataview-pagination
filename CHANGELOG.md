@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## 1.2.0
+
+This release has 3 documentation changes. 8 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
+
+### Documentation
+
+- document the demo film capture in AGENTS.md
+- rewrite the README around the demo film, a quick start and a feature tour
+- build the documentation site from the demo vault
+
 ## 1.1.0
 
 This release has 3 new features, 1 fix and 7 documentation changes. 5 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
