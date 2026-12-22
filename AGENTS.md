@@ -25,7 +25,7 @@ The stylesheet hides `Dataview`'s result count in the table heading while a view
 ## Releasing
 
 - **Cut a release on CI: `gh workflow run release.yml -f bump=patch` (or `minor`, `major`, an exact version).** `.github/workflows/release.yml` calls the toolkit's reusable `obsidian-plugin-release.yml` in bump mode, which runs the gate and `npm run test:integration:desktop` under xvfb on the head of `main` before it tags, publishes and fast-forwards `main`. `-f dry-run=true` stops after the release script's dry run and pushes nothing.
-- The same workflow keeps its `push: tags` trigger, so a tag pushed by a local `npm run release` (the script was `version` before `typescript-dev-toolkit` 14 refused that name) still publishes in tag mode.
+- A local `npm run release` (the script was `version` before `typescript-dev-toolkit` 14 refused that name) publishes by itself, and `.github/workflows/attest-release-assets.yml` attests its assets on `release: published` (dispatch it with `-f tag=<x.y.z>` for a release whose attest run never happened). `release.yml` has no tag-push trigger, because on a push the boolean `dry-run` input gets `''` and the run fails at startup.
 - `sass-embedded` is held at `~1.109.0`, `@mnaoumov/obsidian-lib` at `~13.2.0` and `obsidian-integration-testing` at `~18.4.0`, because `vite` 8 and `obsidian-dev-toolkit` 16.2 do not yet admit the next majors as peers. A caret range is not enough: the dependency sweep floats a caret to the next major and then fails on the peer conflict. Each hold has a `pinned-versions.json` entry whose check says when it can go back to a caret.
 
 ## Validation
