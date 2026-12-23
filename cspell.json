@@ -24,6 +24,7 @@
     "dataview",
     "dataviewjs",
     "dblclick",
+    "domutils",
     "dprint",
     "edgedriver",
     "eresolve",
