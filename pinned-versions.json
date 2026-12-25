@@ -72,13 +72,6 @@
       "expect": "^1.70.0",
       "manualCheck": "When vite's peer range admits sass-embedded 2, put the range back to a caret, let the sweep float it, and delete this entry."
     },
-    "obsidian-integration-testing": {
-      "section": "devDependencies",
-      "why": "Held at ~18.4.0 rather than a caret, so update-npm-deps.ps1 does not float it to 19: the obsidian-lib held here (13.2.0, see its entry) peer-requires obsidian-integration-testing ^18.1.0, and npm refuses to resolve the tree with 19 in it. 19.0.0 breaks only by renaming its own version script to release; this plugin uses nothing new in 19.",
-      "check": "node -e \"const fs=require('node:fs');process.stdout.write(JSON.parse(fs.readFileSync('node_modules/@mnaoumov/obsidian-lib/package.json','utf8')).peerDependencies['obsidian-integration-testing'])\"",
-      "expect": "^18.1.0",
-      "manualCheck": "Lift together with the obsidian-lib hold: once obsidian-lib 14 (which peer-accepts ^18.1.0 || ^19.0.0) is allowed here, put this range back to a caret, let the sweep float it, and delete this entry."
-    },
     "dprint": {
       "section": "devDependencies",
       "why": "Holds dprint below 0.67.1, the release GHSA-fxr8-mv7q-6p94 (critical, 2026-12-21) reports malware in: its @dprint/darwin-x64 0.67.1 binary, which npm has since removed, so 0.67.1 no longer installs on macOS x64 and npm audit fails every tree that resolves it, with no patched version. dprint pins every platform binary at its own version, so the whole dprint package stays on 0.66.3, the release before. Exact so that the dependency update leaves it alone and this entry is what re-examines it; this plugin declares it itself because its format scripts run the dprint CLI.",
