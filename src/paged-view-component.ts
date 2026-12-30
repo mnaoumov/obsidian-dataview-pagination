@@ -1,5 +1,6 @@
 import { ComponentEx } from '@mnaoumov/obsidian-lib/components/component-ex';
 import { invokeAsyncSafely } from '@mnaoumov/typescript-lib/async';
+import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 import { Component } from 'obsidian';
 
 import type { PagerPlacement } from './pagination.ts';
@@ -33,17 +34,42 @@ export type RenderPage<T> = (pageItems: T[], containerEl: HTMLElement, component
 interface PagedViewComponentAddPageButtonParams {
   readonly accessibleLabel: string;
   readonly containerEl: HTMLElement;
-  readonly isDisabled: boolean;
+  readonly getTargetPage: () => number;
   readonly label: string;
-  readonly targetPage: number;
+}
+
+/**
+ * The controls of one pager. They stay in the document from render to render; only the page numbers are replaced.
+ */
+interface PagerControls {
+  readonly firstEl: HTMLButtonElement;
+  readonly jumpEl: HTMLInputElement;
+  readonly lastEl: HTMLButtonElement;
+  readonly navigationEl: HTMLElement;
+  readonly nextEl: HTMLButtonElement;
+  readonly pageNumbers: null | PagerPageNumbers;
+  readonly previousEl: HTMLButtonElement;
+  readonly selectEl: HTMLSelectElement;
+  readonly summaryEl: HTMLElement;
+}
+
+interface PagerPageNumbers {
+  readonly buttonEls: ReadonlyMap<number, HTMLButtonElement>;
+  readonly currentEl: HTMLButtonElement;
+  readonly els: readonly HTMLElement[];
+  readonly page: number;
+  readonly pageCount: number;
 }
 
 /**
  * Shows a list of items one page at a time, with page controls below it, above it, or both.
  *
  * Every page gets its own child component, so whatever the previous page rendered is unloaded with it. Every pager is
- * redrawn from the same state on each render, so two pagers never disagree. When asked to, a page change made from a
+ * updated from the same state on each render, so two pagers never disagree. When asked to, a page change made from a
  * pager scrolls the view's top into sight, so the reader starts the new page at its first row; a refresh never scrolls.
+ *
+ * A pager's controls are updated in place, because a DQL view is given its items again after any change in the vault, also
+ * while the reader is typing a page number, has the page size dropdown open or is turning pages from the keyboard.
  *
  * Each pager is a `nav` landmark whose controls carry accessible names. One visually hidden live region, kept outside
  * the pagers so that two pagers announce once, reads the page summary out whenever it changes.
@@ -54,6 +80,7 @@ export class PagedViewComponent<T> extends ComponentEx {
   private items: T[] = [];
   private page = 1;
   private pageComponent: Component | null = null;
+  private readonly pagerControls = new Map<HTMLElement, PagerControls>();
   private readonly pagerEls: readonly HTMLElement[];
   private pageSize: number;
   private readonly pageSizes: readonly number[];
@@ -99,11 +126,79 @@ export class PagedViewComponent<T> extends ComponentEx {
 
   private addPageButton(params: PagedViewComponentAddPageButtonParams): HTMLButtonElement {
     const buttonEl = params.containerEl.createEl('button', { attr: { 'aria-label': params.accessibleLabel }, text: params.label });
-    buttonEl.disabled = params.isDisabled;
     buttonEl.addEventListener('click', () => {
-      invokeAsyncSafely(() => this.goToPage(params.targetPage));
+      invokeAsyncSafely(() => this.goToPage(params.getTargetPage()));
     });
     return buttonEl;
+  }
+
+  private createPageNumbers(navigationEl: HTMLElement, pageCount: number): PagerPageNumbers {
+    const els: HTMLElement[] = [];
+    const buttonEls = new Map<number, HTMLButtonElement>();
+    const visiblePages = getVisiblePageNumbers(this.page, pageCount);
+    if (!visiblePages.includes(1)) {
+      els.push(createEllipsis(navigationEl));
+    }
+    for (const visiblePage of visiblePages) {
+      const buttonEl = this.addPageButton({
+        accessibleLabel: `Page ${String(visiblePage)}`,
+        containerEl: navigationEl,
+        getTargetPage: () => visiblePage,
+        label: String(visiblePage)
+      });
+      buttonEls.set(visiblePage, buttonEl);
+      els.push(buttonEl);
+    }
+    if (!visiblePages.includes(pageCount)) {
+      els.push(createEllipsis(navigationEl));
+    }
+
+    const currentEl = ensureNonNullable(buttonEls.get(this.page));
+    currentEl.addClass('dataview-pagination-current');
+    currentEl.setAttr('aria-current', 'page');
+    return { buttonEls, currentEl, els, page: this.page, pageCount };
+  }
+
+  private createPagerControls(pagerEl: HTMLElement): PagerControls {
+    const navigationEl = pagerEl.createDiv({ cls: 'dataview-pagination-navigation' });
+    const firstEl = this.addPageButton({ accessibleLabel: 'First page', containerEl: navigationEl, getTargetPage: () => 1, label: 'First' });
+    const previousEl = this.addPageButton({
+      accessibleLabel: 'Previous page',
+      containerEl: navigationEl,
+      getTargetPage: () => this.page - 1,
+      label: 'Previous'
+    });
+    const nextEl = this.addPageButton({ accessibleLabel: 'Next page', containerEl: navigationEl, getTargetPage: () => this.page + 1, label: 'Next' });
+    const lastEl = this.addPageButton({ accessibleLabel: 'Last page', containerEl: navigationEl, getTargetPage: () => this.getPageCount(), label: 'Last' });
+
+    const optionsEl = pagerEl.createDiv({ cls: 'dataview-pagination-options' });
+    optionsEl.createSpan({ attr: { 'aria-hidden': 'true' }, text: 'Items per page: ' });
+    const selectEl = optionsEl.createEl('select', { attr: { 'aria-label': 'Items per page' }, cls: 'dropdown' });
+    for (const pageSize of this.getPageSizeChoices()) {
+      selectEl.createEl('option', { text: String(pageSize), value: String(pageSize) });
+    }
+    selectEl.addEventListener('change', () => {
+      this.pageSize = Number(selectEl.value);
+      invokeAsyncSafely(() => this.goToPage(1));
+    });
+
+    optionsEl.createSpan({ attr: { 'aria-hidden': 'true' }, text: 'Jump to page: ' });
+    const jumpEl = optionsEl.createEl('input', { attr: { min: 1 }, type: 'number' });
+    jumpEl.addEventListener('keydown', (event_) => {
+      if (event_.key !== 'Enter' || jumpEl.value === '' || !jumpEl.reportValidity()) {
+        return;
+      }
+      const page = Number(jumpEl.value);
+      jumpEl.value = '';
+      invokeAsyncSafely(() => this.goToPage(page));
+    });
+
+    const summaryEl = pagerEl.createDiv({ cls: 'dataview-pagination-summary' });
+    return { firstEl, jumpEl, lastEl, navigationEl, nextEl, pageNumbers: null, previousEl, selectEl, summaryEl };
+  }
+
+  private getPageCount(): number {
+    return getPageCount(this.items.length, this.pageSize);
   }
 
   private getPageSizeChoices(): readonly number[] {
@@ -127,8 +222,7 @@ export class PagedViewComponent<T> extends ComponentEx {
   }
 
   private async render(): Promise<void> {
-    const pageCount = getPageCount(this.items.length, this.pageSize);
-    this.page = clampPage(this.page, pageCount);
+    this.page = clampPage(this.page, this.getPageCount());
 
     if (this.pageComponent) {
       this.removeChild(this.pageComponent);
@@ -141,10 +235,62 @@ export class PagedViewComponent<T> extends ComponentEx {
     const pageItems = isPagerVisible ? getPageItems(this.items, this.page, this.pageSize) : this.items;
     await this.renderPage(pageItems, this.contentEl, this.pageComponent);
 
+    this.updatePagers();
+  }
+
+  private updatePageNumbers(controls: PagerControls, pageCount: number): PagerPageNumbers {
+    const { firstEl, lastEl, navigationEl, nextEl, pageNumbers: oldPageNumbers, previousEl } = controls;
+    if (oldPageNumbers?.page === this.page && oldPageNumbers.pageCount === pageCount) {
+      return oldPageNumbers;
+    }
+
+    const newPageNumbers = this.createPageNumbers(navigationEl, pageCount);
+    nextEl.before(...newPageNumbers.els);
+
+    // The focus moves before its button is disabled or removed, because either would drop it to the document body.
+    const isFirstPage = this.page === 1;
+    const isLastPage = this.page === pageCount;
+    const disabledEls = [...(isFirstPage ? [firstEl, previousEl] : []), ...(isLastPage ? [nextEl, lastEl] : [])];
+    if (disabledEls.some((el) => isFocused(el))) {
+      newPageNumbers.currentEl.focus({ preventScroll: true });
+    }
+    for (const [page, buttonEl] of oldPageNumbers?.buttonEls ?? []) {
+      if (isFocused(buttonEl)) {
+        (newPageNumbers.buttonEls.get(page) ?? newPageNumbers.currentEl).focus({ preventScroll: true });
+      }
+    }
+
+    firstEl.disabled = isFirstPage;
+    previousEl.disabled = isFirstPage;
+    nextEl.disabled = isLastPage;
+    lastEl.disabled = isLastPage;
+    for (const el of oldPageNumbers?.els ?? []) {
+      el.remove();
+    }
+    return newPageNumbers;
+  }
+
+  private updatePager(pagerEl: HTMLElement, pageCount: number): void {
+    const controls = this.pagerControls.get(pagerEl) ?? this.createPagerControls(pagerEl);
+    this.pagerControls.set(pagerEl, { ...controls, pageNumbers: this.updatePageNumbers(controls, pageCount) });
+
+    const { jumpEl, selectEl, summaryEl } = controls;
+    selectEl.value = String(this.pageSize);
+    jumpEl.max = String(pageCount);
+    jumpEl.setAttr('aria-label', `Jump to page, 1 to ${String(pageCount)}`);
+    summaryEl.setText(this.getSummaryText(pageCount));
+  }
+
+  private updatePagers(): void {
+    // Read after the page was drawn, because another render may have changed the items or the page size meanwhile.
+    const pageCount = this.getPageCount();
+    const isPagerVisible = this.isPagerVisible();
     for (const pagerEl of this.pagerEls) {
-      pagerEl.empty();
       if (isPagerVisible) {
-        this.renderPager(pagerEl, pageCount);
+        this.updatePager(pagerEl, pageCount);
+      } else {
+        pagerEl.empty();
+        this.pagerControls.delete(pagerEl);
       }
     }
 
@@ -154,85 +300,10 @@ export class PagedViewComponent<T> extends ComponentEx {
       this.statusEl.setText(statusText);
     }
   }
-
-  private renderPager(pagerEl: HTMLElement, pageCount: number): void {
-    const navigationEl = pagerEl.createDiv({ cls: 'dataview-pagination-navigation' });
-    this.addPageButton({ accessibleLabel: 'First page', containerEl: navigationEl, isDisabled: this.page === 1, label: 'First', targetPage: 1 });
-    this.addPageButton({
-      accessibleLabel: 'Previous page',
-      containerEl: navigationEl,
-      isDisabled: this.page === 1,
-      label: 'Previous',
-      targetPage: this.page - 1
-    });
-
-    const visiblePages = getVisiblePageNumbers(this.page, pageCount);
-    if (!visiblePages.includes(1)) {
-      createEllipsis(navigationEl);
-    }
-    for (const visiblePage of visiblePages) {
-      const buttonEl = this.addPageButton({
-        accessibleLabel: `Page ${String(visiblePage)}`,
-        containerEl: navigationEl,
-        isDisabled: false,
-        label: String(visiblePage),
-        targetPage: visiblePage
-      });
-      if (visiblePage !== this.page) {
-        continue;
-      }
-
-      buttonEl.addClass('dataview-pagination-current');
-      buttonEl.setAttr('aria-current', 'page');
-    }
-    if (!visiblePages.includes(pageCount)) {
-      createEllipsis(navigationEl);
-    }
-
-    this.addPageButton({
-      accessibleLabel: 'Next page',
-      containerEl: navigationEl,
-      isDisabled: this.page === pageCount,
-      label: 'Next',
-      targetPage: this.page + 1
-    });
-    this.addPageButton({
-      accessibleLabel: 'Last page',
-      containerEl: navigationEl,
-      isDisabled: this.page === pageCount,
-      label: 'Last',
-      targetPage: pageCount
-    });
-
-    const optionsEl = pagerEl.createDiv({ cls: 'dataview-pagination-options' });
-    optionsEl.createSpan({ attr: { 'aria-hidden': 'true' }, text: 'Items per page: ' });
-    const selectEl = optionsEl.createEl('select', { attr: { 'aria-label': 'Items per page' }, cls: 'dropdown' });
-    for (const pageSize of this.getPageSizeChoices()) {
-      selectEl.createEl('option', { text: String(pageSize), value: String(pageSize) });
-    }
-    selectEl.value = String(this.pageSize);
-    selectEl.addEventListener('change', () => {
-      this.pageSize = Number(selectEl.value);
-      invokeAsyncSafely(() => this.goToPage(1));
-    });
-
-    optionsEl.createSpan({ attr: { 'aria-hidden': 'true' }, text: 'Jump to page: ' });
-    const jumpEl = optionsEl.createEl('input', {
-      attr: { 'aria-label': `Jump to page, 1 to ${String(pageCount)}`, 'max': pageCount, 'min': 1 },
-      type: 'number'
-    });
-    jumpEl.addEventListener('keydown', (event_) => {
-      if (event_.key === 'Enter' && jumpEl.value !== '' && jumpEl.reportValidity()) {
-        invokeAsyncSafely(() => this.goToPage(Number(jumpEl.value)));
-      }
-    });
-
-    pagerEl.createDiv({ cls: 'dataview-pagination-summary', text: this.getSummaryText(pageCount) });
-  }
 }
 
-function createEllipsis(navigationEl: HTMLElement): void {
-  navigationEl.createSpan({ attr: { 'aria-hidden': 'true' }, text: '...' });
+function createEllipsis(navigationEl: HTMLElement): HTMLElement {
+  return navigationEl.createSpan({ attr: { 'aria-hidden': 'true' }, text: '...' });
 }
 
 function createPagerEl(containerEl: HTMLElement, placement: 'above' | 'below', label: string): HTMLElement {
@@ -240,4 +311,15 @@ function createPagerEl(containerEl: HTMLElement, placement: 'above' | 'below', l
     attr: { 'aria-label': label },
     cls: ['dataview-pagination-pager', `dataview-pagination-pager-${placement}`]
   });
+}
+
+/**
+ * Tells whether an element holds its document's focus, also in a window that is not the active one, for which
+ * `isActiveElement()` says no.
+ *
+ * @param el - The element.
+ * @returns Whether the element holds the focus.
+ */
+function isFocused(el: HTMLElement): boolean {
+  return el.ownerDocument.activeElement === el;
 }

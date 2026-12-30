@@ -27,6 +27,7 @@ interface Harness {
 const views: PagedViewComponent<number>[] = [];
 
 afterEach(() => {
+  activeDocument.body.empty();
   for (const view of views.splice(0)) {
     view.unload();
   }
@@ -346,6 +347,116 @@ describe('PagedViewComponent', () => {
     expect(getJumpInput(containerEl).getAttribute('aria-label')).toBe('Jump to page, 1 to 12');
     const optionTexts = [...containerEl.querySelectorAll(':scope .dataview-pagination-options > span')];
     expect(optionTexts.every((span) => span.getAttribute('aria-hidden') === 'true')).toBe(true);
+  });
+
+  it('keeps the page number being typed, its focus and the page size dropdown through a refresh', async () => {
+    const { containerEl, view } = createHarness({ pageSizes: [25, 50] });
+    activeDocument.body.append(containerEl);
+    await view.setItems(ITEMS);
+    const jumpEl = getJumpInput(containerEl);
+    const selectEl = getSelect(containerEl);
+    jumpEl.focus();
+    jumpEl.value = '4';
+
+    await view.setItems([...ITEMS]);
+    expect(getJumpInput(containerEl)).toBe(jumpEl);
+    expect(jumpEl.value).toBe('4');
+    expect(activeDocument.activeElement).toBe(jumpEl);
+    expect(getSelect(containerEl)).toBe(selectEl);
+
+    await view.setItems(ITEMS.slice(0, 80));
+    expect(getJumpInput(containerEl)).toBe(jumpEl);
+    expect(jumpEl.value).toBe('4');
+    expect(jumpEl.max).toBe('4');
+    expect(jumpEl.getAttribute('aria-label')).toBe('Jump to page, 1 to 4');
+    expect(activeDocument.activeElement).toBe(jumpEl);
+    expect(getSelect(containerEl)).toBe(selectEl);
+    expect(getSummary(containerEl)).toBe('Page 1 of 4, total items: 80');
+  });
+
+  it('empties the jump box after a jump and keeps the focus in it', async () => {
+    const { containerEl, view } = createHarness();
+    activeDocument.body.append(containerEl);
+    await view.setItems(ITEMS);
+    const jumpEl = getJumpInput(containerEl);
+    jumpEl.focus();
+    jumpEl.value = '4';
+    jumpEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await waitForAllAsyncOperations();
+
+    expect(getSummary(containerEl)).toBe('Page 4 of 5, total items: 120');
+    expect(jumpEl.value).toBe('');
+    expect(activeDocument.activeElement).toBe(jumpEl);
+  });
+
+  it('keeps the focus on Next from page to page, and moves it to the current page once Next is disabled', async () => {
+    const { containerEl, view } = createHarness({ pageSizes: [50] });
+    activeDocument.body.append(containerEl);
+    await view.setItems(ITEMS);
+    const nextEl = getButton(containerEl, 'Next');
+    nextEl.focus();
+
+    nextEl.click();
+    await waitForAllAsyncOperations();
+    expect(getSummary(containerEl)).toBe('Page 2 of 3, total items: 120');
+    expect(activeDocument.activeElement).toBe(nextEl);
+
+    nextEl.click();
+    await waitForAllAsyncOperations();
+    expect(getSummary(containerEl)).toBe('Page 3 of 3, total items: 120');
+    expect(nextEl.disabled).toBe(true);
+    expect(activeDocument.activeElement).toBe(getButton(containerEl, '3'));
+  });
+
+  it('turns a page for every press of Next, even before the first one is drawn', async () => {
+    const { containerEl, view } = createHarness();
+    await view.setItems(ITEMS);
+
+    getButton(containerEl, 'Next').click();
+    getButton(containerEl, 'Next').click();
+    await waitForAllAsyncOperations();
+
+    expect(getSummary(containerEl)).toBe('Page 3 of 5, total items: 120');
+  });
+
+  it('keeps the focus on a page number, or moves it to the current page when that number is gone', async () => {
+    const { containerEl, view } = createHarness();
+    activeDocument.body.append(containerEl);
+    await view.setItems(ITEMS);
+    getButton(containerEl, '3').focus();
+    getButton(containerEl, '3').click();
+    await waitForAllAsyncOperations();
+    expect(getSummary(containerEl)).toBe('Page 3 of 5, total items: 120');
+    expect(activeDocument.activeElement).toBe(getButton(containerEl, '3'));
+
+    getButton(containerEl, '5').focus();
+    await view.setItems(ITEMS.slice(0, 60));
+    expect(getSummary(containerEl)).toBe('Page 3 of 3, total items: 60');
+    expect(activeDocument.activeElement).toBe(getButton(containerEl, '3'));
+  });
+
+  it('leaves the focus alone when it is outside the pager', async () => {
+    const { containerEl, view } = createHarness();
+    activeDocument.body.append(containerEl);
+    const outsideEl = activeDocument.body.createEl('input');
+    await view.setItems(ITEMS);
+    outsideEl.focus();
+
+    await view.setItems(ITEMS.slice(0, 60));
+
+    expect(activeDocument.activeElement).toBe(outsideEl);
+  });
+
+  it('draws the pager again when a result that got short grows back', async () => {
+    const { containerEl, view } = createHarness();
+    await view.setItems(ITEMS);
+    await view.setItems([1, 2, 3]);
+    expect(getPager(containerEl, 'below').childElementCount).toBe(0);
+
+    await view.setItems(ITEMS);
+
+    expect(getSummary(containerEl)).toBe('Page 1 of 5, total items: 120');
+    expect(getButton(containerEl, 'Next').disabled).toBe(false);
   });
 
   it('falls back to 50 items per page when no page size is configured', async () => {

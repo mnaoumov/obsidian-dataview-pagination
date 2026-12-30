@@ -291,6 +291,93 @@ describe('paging real Dataview views', () => {
     }
   });
 
+  it('keeps a half-typed page number and its focus when Dataview refreshes the view', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {
+    await openNote('Jump refresh.md', TABLE_NOTE_CONTENT);
+    await waitForSummary(`Page 1 of 5, total items: ${String(ITEM_COUNT)}`);
+    await evalInObsidian({
+      async callback({ app, jumpPage, lib: { clickElement, pressKey }, pagerSelector }): Promise<void> {
+        const jumpEl = app.workspace.getMostRecentLeaf()?.view.containerEl.querySelector<HTMLInputElement>(`${pagerSelector} input[type="number"]`);
+        if (!jumpEl) {
+          throw new Error('No jump box.');
+        }
+        jumpEl.scrollIntoView({ block: 'center' });
+        await clickElement({ element: jumpEl });
+        await pressKey({ key: String(jumpPage) });
+      },
+      input: { jumpPage: JUMP_PAGE, pagerSelector: PAGER_SELECTOR },
+      vaultPath: vaultPath()
+    });
+
+    await refreshView('Jump refresh trigger.md');
+
+    const jumpValue = await evalInObsidian({
+      callback({ app, pagerSelector }): string {
+        return app.workspace.getMostRecentLeaf()?.view.containerEl.querySelector<HTMLInputElement>(`${pagerSelector} input[type="number"]`)?.value ?? '';
+      },
+      input: { pagerSelector: PAGER_SELECTOR },
+      vaultPath: vaultPath()
+    });
+    expect(jumpValue).toBe(String(JUMP_PAGE));
+
+    // Goes to whatever holds the focus, so it jumps only when the box kept it.
+    await pressKeyInObsidian('Enter');
+    const expectedSummary = `Page ${String(JUMP_PAGE)} of 5, total items: ${String(ITEM_COUNT)}`;
+    expect(await waitForSummary(expectedSummary)).toBe(expectedSummary);
+  });
+
+  it('keeps an open page size dropdown and its highlighted option when Dataview refreshes the view', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {
+    await openNote('Page size refresh.md', TABLE_NOTE_CONTENT);
+    await waitForSummary(`Page 1 of 5, total items: ${String(ITEM_COUNT)}`);
+    await evalInObsidian({
+      async callback({ app, lib: { clickElement }, pagerSelector }): Promise<void> {
+        const selectEl = app.workspace.getMostRecentLeaf()?.view.containerEl.querySelector<HTMLSelectElement>(`${pagerSelector} select`);
+        if (!selectEl) {
+          throw new Error('No page size dropdown.');
+        }
+        selectEl.scrollIntoView({ block: 'center' });
+        await clickElement({ element: selectEl });
+      },
+      input: { pagerSelector: PAGER_SELECTOR },
+      vaultPath: vaultPath()
+    });
+
+    await pressKeyInObsidian('Down');
+
+    await refreshView('Page size refresh trigger.md');
+
+    await pressKeyInObsidian('Enter');
+    const expectedSummary = `Page 1 of 3, total items: ${String(ITEM_COUNT)}`;
+    expect(await waitForSummary(expectedSummary)).toBe(expectedSummary);
+  });
+
+  it('turns a page on every Enter on Next, also after Dataview refreshes the view', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {
+    await openNote('Keyboard.md', TABLE_NOTE_CONTENT);
+    await waitForSummary(`Page 1 of 5, total items: ${String(ITEM_COUNT)}`);
+    await evalInObsidian({
+      callback({ app, pagerSelector }): void {
+        const pagerEl = app.workspace.getMostRecentLeaf()?.view.containerEl.querySelector(pagerSelector);
+        const buttonEl = [...(pagerEl?.querySelectorAll<HTMLButtonElement>(':scope .dataview-pagination-navigation button') ?? [])].find((el) => el.textContent === 'Next');
+        if (!buttonEl) {
+          throw new Error('No Next button.');
+        }
+        buttonEl.focus();
+      },
+      input: { pagerSelector: PAGER_SELECTOR },
+      vaultPath: vaultPath()
+    });
+
+    await pressKeyInObsidian('Enter');
+    await waitForSummary(`Page 2 of 5, total items: ${String(ITEM_COUNT)}`);
+    await pressKeyInObsidian('Enter');
+    await waitForSummary(`Page 3 of 5, total items: ${String(ITEM_COUNT)}`);
+
+    await refreshView('Keyboard refresh trigger.md');
+
+    await pressKeyInObsidian('Enter');
+    const expectedSummary = `Page 4 of 5, total items: ${String(ITEM_COUNT)}`;
+    expect(await waitForSummary(expectedSummary)).toBe(expectedSummary);
+  });
+
   it('runs the query again when the vault changes, keeping the current page', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {
     await openNote('Refresh.md', TABLE_NOTE_CONTENT);
     await waitForSummary(`Page 1 of 5, total items: ${String(ITEM_COUNT)}`);
@@ -407,6 +494,49 @@ async function openNote(notePath: string, noteContent: string): Promise<void> {
   });
 }
 
+/**
+ * Presses a key, which goes to whatever holds the focus.
+ *
+ * @param key - The key.
+ */
+async function pressKeyInObsidian(key: string): Promise<void> {
+  await evalInObsidian({
+    async callback({ keyToPress, lib: { pressKey } }): Promise<void> {
+      await pressKey({ key: keyToPress });
+    },
+    input: { keyToPress: key },
+    vaultPath: vaultPath()
+  });
+}
+
+/**
+ * Creates a note the open view does not show, and waits until `Dataview` has drawn the view again because of it.
+ *
+ * @param triggerNotePath - The path of the note to create.
+ */
+async function refreshView(triggerNotePath: string): Promise<void> {
+  await evalInObsidian({
+    async callback({ app, firstCellSelector, path }): Promise<void> {
+      const cellEl = app.workspace.getMostRecentLeaf()?.view.containerEl.querySelector(firstCellSelector);
+      if (!cellEl) {
+        throw new Error('No first cell.');
+      }
+      cellEl.classList.add('is-before-refresh');
+      await app.vault.create(path, '');
+    },
+    input: { firstCellSelector: FIRST_CELL_SELECTOR, path: triggerNotePath },
+    vaultPath: vaultPath()
+  });
+  await pollInObsidian({
+    input: { firstCellSelector: FIRST_CELL_SELECTOR },
+    poll: ({ app, firstCellSelector }) => app.workspace.getMostRecentLeaf()?.view.containerEl.querySelector(firstCellSelector)?.classList.contains('is-before-refresh') === false,
+    timeoutInMilliseconds: POLL_TIMEOUT_IN_MILLISECONDS,
+    timeoutMessage: 'Dataview to draw the view again',
+    until: (isRedrawn) => isRedrawn,
+    vaultPath: vaultPath()
+  });
+}
+
 function vaultPath(): string {
   return getTemporaryVault().path;
 }
@@ -452,7 +582,7 @@ async function waitForSummary(expectedSummary: string): Promise<string> {
 
 /**
  * Waits until `Dataview` has indexed a note. A view opened before that is drawn again once the index catches up, which
- * takes its pager out of the document, possibly between finding a button and clicking it.
+ * takes its rows, and sometimes its page number buttons, out of the document, possibly between finding one and clicking it.
  *
  * @param notePath - The note path.
  */
