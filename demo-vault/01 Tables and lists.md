@@ -33,6 +33,8 @@ dv.table(['Number', 'Square'], rows);
 
 When a note a view reads changes, `Dataview` draws the view again, and it stays on the page you were reading. If that page no longer exists because the result got shorter, it shows the last page instead.
 
+A `dataviewjs` block runs its whole script again, and each view in it keeps its page by its place: the second `dv.table` of the new run opens where the second `dv.table` was. A view the script draws later, such as when you pick a filter it offers, starts on page 1.
+
 ## What stays as it was
 
 `TASK` and `CALENDAR` queries are not paged. A query with an error shows `Dataview`'s own message.

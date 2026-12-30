@@ -6,7 +6,10 @@ import type {
   DataviewApi,
   DataviewQueryResult
 } from './dataview-api.ts';
-import type { RenderPage } from './paged-view-component.ts';
+import type {
+  PagedViewState,
+  RenderPage
+} from './paged-view-component.ts';
 import type { PagerPlacement } from './pagination.ts';
 
 import { PagedViewComponent } from './paged-view-component.ts';
@@ -18,6 +21,7 @@ export interface PagedQueryComponentConstructorParams {
   readonly api: DataviewApi;
   readonly containerEl: HTMLElement;
   readonly filePath: string;
+  readonly initialState: null | PagedViewState;
   readonly pagerPlacement: PagerPlacement;
   readonly pageSizes: readonly number[];
   readonly renderFallback: (containerEl: HTMLElement, component: Component) => Promise<void>;
@@ -43,8 +47,17 @@ export class PagedQueryComponent extends ComponentEx {
 
   public constructor(params: PagedQueryComponentConstructorParams) {
     super();
-    const { api, containerEl, filePath, pagerPlacement, pageSizes, renderFallback, renderList, renderTable, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults, source } = params;
-    this.params = { api, containerEl, filePath, pagerPlacement, pageSizes, renderFallback, renderList, renderTable, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults, source };
+    const { api, containerEl, filePath, initialState, pagerPlacement, pageSizes, renderFallback, renderList, renderTable, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults, source } = params;
+    this.params = { api, containerEl, filePath, initialState, pagerPlacement, pageSizes, renderFallback, renderList, renderTable, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults, source };
+  }
+
+  /**
+   * Gets what the reader has chosen, or what this view was to start from while its query is still running.
+   *
+   * @returns The page and the page size, if any.
+   */
+  public getState(): null | PagedViewState {
+    return this.pagedView?.getState() ?? this.params.initialState;
   }
 
   public override onload(): void {
@@ -58,11 +71,11 @@ export class PagedQueryComponent extends ComponentEx {
   }
 
   private createPagedView(value: DataviewQueryResult): PagedViewComponent<unknown> {
-    const { containerEl, pagerPlacement, pageSizes, renderList, renderTable, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults } = this.params;
+    const { containerEl, initialState, pagerPlacement, pageSizes, renderList, renderTable, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults } = this.params;
     const renderPage: RenderPage<unknown> = value.type === 'table'
       ? (pageItems, pageEl, component): Promise<void> => renderTable(value.headers, pageItems as unknown[][], pageEl, component)
       : (pageItems, pageEl, component): Promise<void> => renderList(pageItems, pageEl, component);
-    return new PagedViewComponent({ containerEl, pagerPlacement, pageSizes, renderPage, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults });
+    return new PagedViewComponent({ containerEl, initialState, pagerPlacement, pageSizes, renderPage, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults });
   }
 
   private maybeRefresh(): void {
@@ -94,6 +107,10 @@ export class PagedQueryComponent extends ComponentEx {
   private async run(): Promise<void> {
     const { api, containerEl, filePath, renderFallback, source } = this.params;
     const result = await api.query(source, filePath);
+    if (this.isUnloaded()) {
+      // The container may already hold the view of a later run.
+      return;
+    }
 
     if (!result.successful || !result.value) {
       this.reset();

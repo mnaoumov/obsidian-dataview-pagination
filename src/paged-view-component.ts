@@ -19,11 +19,27 @@ const FALLBACK_PAGE_SIZE = 50;
  */
 export interface PagedViewComponentConstructorParams<T> {
   readonly containerEl: HTMLElement;
+  /**
+   * Where an earlier view of the same result was left. It is ignored when the settings now give another page size.
+   */
+  readonly initialState: null | PagedViewState;
   readonly pagerPlacement: PagerPlacement;
   readonly pageSizes: readonly number[];
   readonly renderPage: RenderPage<T>;
   readonly shouldScrollToTopOnPageChange: boolean;
   readonly shouldShowPagerForShortResults: boolean;
+}
+
+/**
+ * What the reader has chosen in a paged view.
+ */
+export interface PagedViewState {
+  /**
+   * Whether the reader picked the page size, rather than getting the first one of the setting.
+   */
+  readonly isPageSizeChosen: boolean;
+  readonly page: number;
+  readonly pageSize: number;
 }
 
 /**
@@ -77,6 +93,7 @@ interface PagerPageNumbers {
 export class PagedViewComponent<T> extends ComponentEx {
   private readonly containerEl: HTMLElement;
   private readonly contentEl: HTMLElement;
+  private isPageSizeChosen = false;
   private items: T[] = [];
   private page = 1;
   private pageComponent: Component | null = null;
@@ -93,6 +110,12 @@ export class PagedViewComponent<T> extends ComponentEx {
     super();
     this.pageSizes = params.pageSizes;
     this.pageSize = params.pageSizes[0] ?? FALLBACK_PAGE_SIZE;
+    const { initialState } = params;
+    if (initialState && (initialState.pageSize === this.pageSize || (initialState.isPageSizeChosen && this.pageSizes.includes(initialState.pageSize)))) {
+      this.isPageSizeChosen = initialState.isPageSizeChosen;
+      this.page = initialState.page;
+      this.pageSize = initialState.pageSize;
+    }
     this.renderPage = params.renderPage;
     this.shouldScrollToTopOnPageChange = params.shouldScrollToTopOnPageChange;
     this.shouldShowPagerForShortResults = params.shouldShowPagerForShortResults;
@@ -112,6 +135,15 @@ export class PagedViewComponent<T> extends ComponentEx {
       attr: { 'aria-atomic': 'true', 'aria-live': 'polite', 'role': 'status' },
       cls: 'dataview-pagination-status'
     });
+  }
+
+  /**
+   * Gets what the reader has chosen, for a later view of the same result to start from.
+   *
+   * @returns The page and the page size.
+   */
+  public getState(): PagedViewState {
+    return { isPageSizeChosen: this.isPageSizeChosen, page: this.page, pageSize: this.pageSize };
   }
 
   /**
@@ -178,6 +210,7 @@ export class PagedViewComponent<T> extends ComponentEx {
       selectEl.createEl('option', { text: String(pageSize), value: String(pageSize) });
     }
     selectEl.addEventListener('change', () => {
+      this.isPageSizeChosen = true;
       this.pageSize = Number(selectEl.value);
       invokeAsyncSafely(() => this.goToPage(1));
     });

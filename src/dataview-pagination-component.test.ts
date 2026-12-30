@@ -6,7 +6,10 @@ import type {
 import { noopAsync } from '@mnaoumov/typescript-lib/function';
 import { waitForAllAsyncOperations } from '@mnaoumov/typescript-test-toolkit/async-operation-tracking';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
-import { Component } from 'obsidian';
+import {
+  Component,
+  MarkdownRenderChild
+} from 'obsidian';
 import { App } from 'obsidian-test-mocks/obsidian';
 import {
   afterEach,
@@ -50,6 +53,15 @@ interface ListCall {
   readonly containerEl: HTMLElement;
   readonly filePath: string;
   readonly values: unknown;
+}
+
+/**
+ * A `dataviewjs` block, whose script `Dataview` runs again on every refresh.
+ */
+interface ScriptBlock {
+  readonly containerEl: HTMLElement;
+  readonly owner: FakeScriptRenderer;
+  readonly run: (script: () => Promise<void>) => Promise<void>;
 }
 
 interface TableCall {
@@ -111,6 +123,18 @@ class FakeDataviewApi implements DataviewApi {
     expect(component).toBeInstanceOf(Component);
     this.tableCalls.push({ containerEl, filePath, headers, values });
     return noopAsync();
+  }
+}
+
+/**
+ * Stands in for `Dataview`'s renderer of a `dataviewjs` block: every `render` empties the block and runs the script.
+ */
+class FakeScriptRenderer extends MarkdownRenderChild {
+  public script: () => Promise<void> = noopAsync;
+
+  public async render(): Promise<void> {
+    this.containerEl.empty();
+    await this.script();
   }
 }
 
@@ -230,6 +254,142 @@ describe('DataviewPaginationComponent', () => {
     expect(containerEl.textContent).toBe(ORIGINAL_OUTPUT);
   });
 
+  it('keeps the page and the page size of each view in a dataviewjs block when its script runs again, and unloads the earlier views', async () => {
+    const { api, settings } = createHarness();
+    settings.pageSizes = '25, 10';
+    const { containerEl, owner, run } = createScriptBlock();
+    async function script(): Promise<void> {
+      await api.table(['Number'], rows(), containerEl, owner, FILE_PATH);
+      await api.list(numbers(), containerEl, owner, FILE_PATH);
+      await api.table(['Number'], rows(), containerEl, owner, FILE_PATH);
+    }
+    await run(script);
+    const selectEl = containerEl.querySelector<HTMLSelectElement>(':scope select');
+    if (!selectEl) {
+      throw new Error('No page size dropdown.');
+    }
+    selectEl.value = '10';
+    selectEl.trigger('change');
+    await waitForAllAsyncOperations();
+    await clickNext(containerEl, 0);
+    await clickNext(containerEl, 1);
+    await clickNext(containerEl, 2);
+    await clickNext(containerEl, 2);
+    const summaries = ['Page 2 of 6, total items: 60', 'Page 2 of 3, total items: 60', 'Page 3 of 3, total items: 60'];
+    expect(getSummaries(containerEl)).toEqual(summaries);
+    const earlierViews = [...owner._children];
+
+    await run(script);
+
+    expect(getSummaries(containerEl)).toEqual(summaries);
+    expect(earlierViews.map((view) => view._loaded)).toEqual([false, false, false]);
+    expect(owner._children).toHaveLength(earlierViews.length);
+  });
+
+  it('keeps the page of a query a dataviewjs script executes, and stops the earlier run of it', async () => {
+    const { api } = createHarness();
+    api.result = { successful: true, value: { headers: ['Number'], type: 'table', values: rows() } };
+    const { containerEl, owner, run } = createScriptBlock();
+    function script(): Promise<void> {
+      return api.execute('TABLE x', containerEl, owner, FILE_PATH);
+    }
+    await run(script);
+    await clickNext(containerEl, 0);
+
+    await run(script);
+
+    expect(getSummaries(containerEl)).toEqual(['Page 2 of 3, total items: 60']);
+    expect(owner._children).toHaveLength(1);
+  });
+
+  it('counts tables and lists apart, and keeps the page of a view that is missing from one run', async () => {
+    const { api } = createHarness();
+    const { containerEl, owner, run } = createScriptBlock();
+    function drawList(): Promise<void> {
+      return api.list(numbers(), containerEl, owner, FILE_PATH);
+    }
+    function drawTable(): Promise<void> {
+      return api.table(['Number'], rows(), containerEl, owner, FILE_PATH);
+    }
+    await run(drawTable);
+    await clickNext(containerEl, 0);
+
+    await run(async () => {
+      await drawList();
+      await drawTable();
+    });
+    expect(getSummaries(containerEl)).toEqual(['Page 1 of 3, total items: 60', 'Page 2 of 3, total items: 60']);
+
+    await run(drawList);
+    await run(async () => {
+      await drawTable();
+      await drawTable();
+    });
+    expect(getSummaries(containerEl)).toEqual(['Page 2 of 3, total items: 60', 'Page 1 of 3, total items: 60']);
+  });
+
+  it('keeps the page through a run whose query failed, and stops the failed one', async () => {
+    const { api } = createHarness();
+    const goodResult: DataviewResult = { successful: true, value: { headers: ['Number'], type: 'table', values: rows() } };
+    const { containerEl, owner, run } = createScriptBlock();
+    function script(): Promise<void> {
+      return api.execute('TABLE x', containerEl, owner, FILE_PATH);
+    }
+    api.result = goodResult;
+    await run(script);
+    await clickNext(containerEl, 0);
+
+    api.result = { successful: false };
+    await run(script);
+    expect(containerEl.textContent).toBe(ORIGINAL_OUTPUT);
+
+    api.result = goodResult;
+    await run(script);
+    expect(getSummaries(containerEl)).toEqual(['Page 2 of 3, total items: 60']);
+    expect(owner._children).toHaveLength(1);
+  });
+
+  it('tells views apart when the script moves one into an element of its own', async () => {
+    const { api } = createHarness();
+    const { containerEl, owner, run } = createScriptBlock();
+    async function script(): Promise<void> {
+      await api.table(['Number'], rows(), containerEl, owner, FILE_PATH);
+      const wrapperEl = createDiv();
+      wrapperEl.append(...containerEl.children);
+      await api.table(['Number'], rows(), containerEl, owner, FILE_PATH);
+      containerEl.prepend(wrapperEl);
+    }
+    await run(script);
+    await clickNext(containerEl, 1);
+    const summaries = ['Page 1 of 3, total items: 60', 'Page 2 of 3, total items: 60'];
+    expect(getSummaries(containerEl)).toEqual(summaries);
+
+    await run(script);
+
+    expect(getSummaries(containerEl)).toEqual(summaries);
+    expect(owner._children).toHaveLength(2);
+  });
+
+  it('starts on page 1 when a view is drawn after the script ended, such as for another filter', async () => {
+    const { api } = createHarness();
+    const { containerEl, owner, run } = createScriptBlock();
+    function draw(): Promise<void> {
+      return api.table(['Number'], rows(), containerEl, owner, FILE_PATH);
+    }
+    async function drawTwice(): Promise<void> {
+      await draw();
+      await draw();
+    }
+    await run(drawTwice);
+    await clickNext(containerEl, 1);
+    await run(draw);
+
+    containerEl.empty();
+    await draw();
+
+    expect(getSummaries(containerEl)).toEqual(['Page 1 of 3, total items: 60']);
+  });
+
   it('passes TASK and CALENDAR queries straight to the original execute', async () => {
     const { api } = createHarness();
     const containerEl = createDiv();
@@ -291,6 +451,16 @@ describe('DataviewPaginationComponent', () => {
   });
 });
 
+async function clickNext(containerEl: HTMLElement, pagerIndex: number): Promise<void> {
+  const pagerEl = containerEl.querySelectorAll(':scope .dataview-pagination-pager')[pagerIndex];
+  const buttonEl = [...(pagerEl?.querySelectorAll<HTMLButtonElement>(':scope button') ?? [])].find((button) => button.textContent === 'Next');
+  if (!buttonEl) {
+    throw new Error('No Next button.');
+  }
+  buttonEl.click();
+  await waitForAllAsyncOperations();
+}
+
 function createHarness(): Harness {
   const app = App.createConfigured__().asOriginalType__();
   const api = new FakeDataviewApi(app);
@@ -313,6 +483,26 @@ function createOwner(): ObsidianComponent {
   owner.load();
   loadedComponents.push(owner);
   return owner;
+}
+
+function createScriptBlock(): ScriptBlock {
+  const containerEl = createDiv();
+  const owner = new FakeScriptRenderer(containerEl);
+  owner.load();
+  loadedComponents.push(owner);
+  return {
+    containerEl,
+    owner,
+    async run(script): Promise<void> {
+      owner.script = script;
+      await owner.render();
+      await waitForAllAsyncOperations();
+    }
+  };
+}
+
+function getSummaries(containerEl: HTMLElement): string[] {
+  return [...containerEl.querySelectorAll(':scope .dataview-pagination-summary')].map((summaryEl) => summaryEl.textContent);
 }
 
 function getSummary(containerEl: HTMLElement): string {

@@ -83,6 +83,23 @@ FLATTEN numbers AS item
 \`\`\`
 `;
 
+// The script writes down how many children its renderer holds, so a view of an earlier run that stayed loaded shows up.
+const SCRIPT_NOTE_CONTENT = `\`\`\`dataviewjs
+const numbers = Array.from({ length: ${String(ITEM_COUNT)} }, (_, index) => index + 1);
+dv.table(['Number'], numbers.map((value) => [value]));
+dv.list(numbers);
+dv.container.dataset.childCount = String(dv.component._children.length);
+\`\`\`
+`;
+
+const SCRIPT_QUERY_NOTE_CONTENT = `\`\`\`dataviewjs
+dv.execute('TABLE WITHOUT ID item AS "Number" WHERE file.name = "Numbers" FLATTEN numbers AS item');
+dv.container.dataset.childCount = String(dv.component._children.length);
+\`\`\`
+`;
+
+const INLINE_NOTE_CONTENT = `Inline: \`$= dv.table(['Number'], Array.from({ length: ${String(ITEM_COUNT)} }, (_, index) => [index + 1]))\`\n`;
+
 const FILLER_LINE_COUNT = 80;
 const LONG_NOTE_CONTENT = `${Array.from({ length: FILLER_LINE_COUNT }, (_, index) => `Filler paragraph ${String(index + 1)}.`).join('\n\n')}\n\n${TABLE_NOTE_CONTENT}`;
 
@@ -109,7 +126,7 @@ beforeAll(async () => {
       await app.plugins.loadManifests();
       await app.plugins.enablePlugin('dataview');
       // eslint-disable-next-line no-restricted-syntax -- A closure runs inside Obsidian, where no cast helper can be imported, and `Dataview` publishes no plugin type.
-      await (app.plugins.getPlugin('dataview') as unknown as DataviewPluginHost).updateSettings({ enableDataviewJs: true });
+      await (app.plugins.getPlugin('dataview') as unknown as DataviewPluginHost).updateSettings({ enableDataviewJs: true, enableInlineDataviewJs: true });
       const numbers = Array.from({ length: itemCount }, (_, index) => `  - ${String(index + 1)}`).join('\n');
       await app.vault.create(numbersPath, `---\nnumbers:\n${numbers}\n---\n`);
     },
@@ -165,21 +182,7 @@ describe('paging real Dataview views', () => {
     await clickNextButton();
     await waitForSummary(`Page 2 of 5, total items: ${String(ITEM_COUNT)}`);
 
-    await evalInObsidian({
-      async callback({ app, lib: { clickElement, pressKey }, pagerSelector }): Promise<void> {
-        const selectEl = app.workspace.getMostRecentLeaf()?.view.containerEl.querySelector<HTMLSelectElement>(`${pagerSelector} select`);
-        if (!selectEl) {
-          throw new Error('No page size dropdown.');
-        }
-        selectEl.scrollIntoView({ block: 'center' });
-        // Opening the dropdown and picking the next option, as a keyboard user does.
-        await clickElement({ element: selectEl });
-        await pressKey({ key: 'Down' });
-        await pressKey({ key: 'Enter' });
-      },
-      input: { pagerSelector: PAGER_SELECTOR },
-      vaultPath: vaultPath()
-    });
+    await chooseNextPageSize();
 
     expect(await waitForSummary(`Page 1 of 3, total items: ${String(ITEM_COUNT)}`)).toBe(`Page 1 of 3, total items: ${String(ITEM_COUNT)}`);
     const rowCount = await evalInObsidian({
@@ -378,6 +381,53 @@ describe('paging real Dataview views', () => {
     expect(await waitForSummary(expectedSummary)).toBe(expectedSummary);
   });
 
+  it('keeps the page and the page size of every dataviewjs view when Dataview runs the script again', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {
+    await openNote('Script refresh.md', SCRIPT_NOTE_CONTENT);
+    const firstSummary = `Page 1 of 5, total items: ${String(ITEM_COUNT)}`;
+    await waitForAllSummaries([firstSummary, firstSummary]);
+    const childCount = await getScriptChildCount();
+
+    await chooseNextPageSize();
+    await waitForSummary(`Page 1 of 3, total items: ${String(ITEM_COUNT)}`);
+    await clickNextButton();
+    await waitForSummary(`Page 2 of 3, total items: ${String(ITEM_COUNT)}`);
+    await clickNextButton(1);
+    const expectedSummaries = [`Page 2 of 3, total items: ${String(ITEM_COUNT)}`, `Page 2 of 5, total items: ${String(ITEM_COUNT)}`];
+    await waitForAllSummaries(expectedSummaries);
+
+    await refreshView('Script refresh trigger.md');
+
+    expect(await waitForAllSummaries(expectedSummaries)).toEqual(expectedSummaries);
+    expect(await waitForFirstCell(String(LARGER_PAGE_SIZE + 1))).toBe(String(LARGER_PAGE_SIZE + 1));
+    expect(await getScriptChildCount()).toBe(childCount);
+  });
+
+  it('keeps the page of a query a dataviewjs script executes when Dataview runs the script again', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {
+    await openNote('Script query refresh.md', SCRIPT_QUERY_NOTE_CONTENT);
+    await waitForSummary(`Page 1 of 5, total items: ${String(ITEM_COUNT)}`);
+    const childCount = await getScriptChildCount();
+    await clickNextButton();
+    const expectedSummary = `Page 2 of 5, total items: ${String(ITEM_COUNT)}`;
+    await waitForSummary(expectedSummary);
+
+    await refreshView('Script query refresh trigger.md');
+
+    expect(await waitForSummary(expectedSummary)).toBe(expectedSummary);
+    expect(await getScriptChildCount()).toBe(childCount);
+  });
+
+  it('keeps the page of an inline dataviewjs view when Dataview runs the script again', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {
+    await openNote('Inline refresh.md', INLINE_NOTE_CONTENT);
+    await waitForSummary(`Page 1 of 5, total items: ${String(ITEM_COUNT)}`);
+    await clickNextButton();
+    const expectedSummary = `Page 2 of 5, total items: ${String(ITEM_COUNT)}`;
+    await waitForSummary(expectedSummary);
+
+    await refreshView('Inline refresh trigger.md');
+
+    expect(await waitForSummary(expectedSummary)).toBe(expectedSummary);
+  });
+
   it('runs the query again when the vault changes, keeping the current page', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {
     await openNote('Refresh.md', TABLE_NOTE_CONTENT);
     await waitForSummary(`Page 1 of 5, total items: ${String(ITEM_COUNT)}`);
@@ -426,12 +476,34 @@ describe('paging real Dataview views', () => {
 });
 
 /**
- * Clicks the Next button of the first pager on screen, the way a user does.
+ * Opens the first pager's page size dropdown and picks the option after the current one, as a keyboard user does.
  */
-async function clickNextButton(): Promise<void> {
+async function chooseNextPageSize(): Promise<void> {
   await evalInObsidian({
-    async callback({ app, lib: { clickElement }, pagerSelector }): Promise<void> {
-      const pagerEl = app.workspace.getMostRecentLeaf()?.view.containerEl.querySelector(pagerSelector);
+    async callback({ app, lib: { clickElement, pressKey }, pagerSelector }): Promise<void> {
+      const selectEl = app.workspace.getMostRecentLeaf()?.view.containerEl.querySelector<HTMLSelectElement>(`${pagerSelector} select`);
+      if (!selectEl) {
+        throw new Error('No page size dropdown.');
+      }
+      selectEl.scrollIntoView({ block: 'center' });
+      await clickElement({ element: selectEl });
+      await pressKey({ key: 'Down' });
+      await pressKey({ key: 'Enter' });
+    },
+    input: { pagerSelector: PAGER_SELECTOR },
+    vaultPath: vaultPath()
+  });
+}
+
+/**
+ * Clicks a pager's Next button, the way a user does.
+ *
+ * @param pagerIndex - Which pager on screen, counted from 0.
+ */
+async function clickNextButton(pagerIndex = 0): Promise<void> {
+  await evalInObsidian({
+    async callback({ app, index, lib: { clickElement }, pagerSelector }): Promise<void> {
+      const pagerEl = app.workspace.getMostRecentLeaf()?.view.containerEl.querySelectorAll(pagerSelector)[index];
       const buttonEl = [...(pagerEl?.querySelectorAll<HTMLButtonElement>(':scope .dataview-pagination-navigation button') ?? [])].find((el) => el.textContent === 'Next');
       if (!buttonEl) {
         throw new Error('No Next button.');
@@ -439,7 +511,7 @@ async function clickNextButton(): Promise<void> {
       buttonEl.scrollIntoView({ block: 'center' });
       await clickElement({ element: buttonEl });
     },
-    input: { pagerSelector: PAGER_SELECTOR },
+    input: { index: pagerIndex, pagerSelector: PAGER_SELECTOR },
     vaultPath: vaultPath()
   });
 }
@@ -462,6 +534,20 @@ async function editSettings(values: Record<string, boolean | string>): Promise<v
       });
     },
     input: { newValues: values },
+    vaultPath: vaultPath()
+  });
+}
+
+/**
+ * Reads how many children the renderer of the note's `dataviewjs` block held at the end of the script's last run.
+ *
+ * @returns The number, as the script wrote it down.
+ */
+async function getScriptChildCount(): Promise<string> {
+  return evalInObsidian({
+    callback({ app }): string {
+      return app.workspace.getMostRecentLeaf()?.view.containerEl.querySelector<HTMLElement>(':scope .markdown-reading-view [data-child-count]')?.dataset['childCount'] ?? '';
+    },
     vaultPath: vaultPath()
   });
 }
@@ -539,6 +625,17 @@ async function refreshView(triggerNotePath: string): Promise<void> {
 
 function vaultPath(): string {
   return getTemporaryVault().path;
+}
+
+async function waitForAllSummaries(expectedSummaries: string[]): Promise<string[]> {
+  return pollInObsidian({
+    input: { summarySelector: SUMMARY_SELECTOR },
+    poll: ({ app, summarySelector }) => [...(app.workspace.getMostRecentLeaf()?.view.containerEl.querySelectorAll(summarySelector) ?? [])].map((el) => el.textContent),
+    timeoutInMilliseconds: POLL_TIMEOUT_IN_MILLISECONDS,
+    timeoutMessage: `the pagers to read ${expectedSummaries.join(' | ')}`,
+    until: (summaries) => summaries.join('\n') === expectedSummaries.join('\n'),
+    vaultPath: vaultPath()
+  });
 }
 
 async function waitForFirstCell(expectedText: string): Promise<string> {

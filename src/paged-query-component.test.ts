@@ -12,6 +12,7 @@ import {
 } from 'vitest';
 
 import type { DataviewApi } from './dataview-api.ts';
+import type { PagedViewState } from './paged-view-component.ts';
 
 import { PagedQueryComponent } from './paged-query-component.ts';
 
@@ -98,7 +99,7 @@ describe('PagedQueryComponent', () => {
 
   it('runs the query again when Dataview refreshes its views after a vault change, keeping the page', async () => {
     const { api, containerEl, tableCalls } = await createHarness(tableResult(ITEM_COUNT));
-    clickButton(containerEl, 'Next');
+    clickNext(containerEl);
     await waitForAllAsyncOperations();
 
     api.result = tableResult(ITEM_COUNT + 5);
@@ -164,17 +165,42 @@ describe('PagedQueryComponent', () => {
     expect(containerEl.querySelectorAll('.dataview-pagination-pager')).toHaveLength(1);
     expect(getSummary(containerEl)).toBe('Page 1 of 3, total items: 30');
   });
+
+  it('starts where an earlier view was left, and still reports that when no result was drawn', async () => {
+    const initialState = { isPageSizeChosen: false, page: 2, pageSize: PAGE_SIZE };
+    const { component, containerEl } = await createHarness(tableResult(ITEM_COUNT), initialState);
+    expect(getSummary(containerEl)).toBe('Page 2 of 3, total items: 30');
+    clickNext(containerEl);
+    await waitForAllAsyncOperations();
+    expect(component.getState()).toEqual({ ...initialState, page: 3 });
+
+    const { component: failedComponent } = await createHarness({ successful: false }, initialState);
+    expect(failedComponent.getState()).toEqual(initialState);
+  });
+
+  it('leaves the container alone when its query ends after it was unloaded', async () => {
+    const { api, component, containerEl, fallbackCalls } = await createHarness(tableResult(ITEM_COUNT));
+    api.result = { successful: false };
+    api.index.revision++;
+    api.app.workspace.trigger('dataview:refresh-views');
+    component.unload();
+    containerEl.setText('The next run');
+    await waitForAllAsyncOperations();
+
+    expect(containerEl.textContent).toBe('The next run');
+    expect(fallbackCalls).toHaveLength(0);
+  });
 });
 
-function clickButton(containerEl: HTMLElement, label: string): void {
-  const buttonEl = [...containerEl.querySelectorAll<HTMLButtonElement>(':scope .dataview-pagination-navigation button')].find((button) => button.textContent === label);
+function clickNext(containerEl: HTMLElement): void {
+  const buttonEl = [...containerEl.querySelectorAll<HTMLButtonElement>(':scope .dataview-pagination-navigation button')].find((button) => button.textContent === 'Next');
   if (!buttonEl) {
-    throw new Error(`No ${label} button.`);
+    throw new Error('No Next button.');
   }
   buttonEl.click();
 }
 
-async function createHarness(result: DataviewResult): Promise<Harness> {
+async function createHarness(result: DataviewResult, initialState: null | PagedViewState = null): Promise<Harness> {
   const api = new FakeDataviewApi();
   api.result = result;
   const containerEl = createDiv();
@@ -186,6 +212,7 @@ async function createHarness(result: DataviewResult): Promise<Harness> {
     api,
     containerEl,
     filePath: 'Note.md',
+    initialState,
     pagerPlacement: 'below',
     pageSizes: [PAGE_SIZE],
     renderFallback(fallbackEl, fallbackComponent): Promise<void> {

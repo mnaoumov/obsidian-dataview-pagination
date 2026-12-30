@@ -459,6 +459,27 @@ describe('PagedViewComponent', () => {
     expect(getButton(containerEl, 'Next').disabled).toBe(false);
   });
 
+  it('starts on the page and the page size of an earlier view', async () => {
+    const initialState = { isPageSizeChosen: true, page: 2, pageSize: 50 };
+    const { containerEl, renderedPages, view } = createHarness({ initialState, pageSizes: [25, 50] });
+    await view.setItems(ITEMS);
+
+    expect(renderedPages).toEqual([ITEMS.slice(50, 100)]);
+    expect(getSummary(containerEl)).toBe('Page 2 of 3, total items: 120');
+    expect(getSelect(containerEl).value).toBe('50');
+    expect(view.getState()).toEqual(initialState);
+  });
+
+  it('starts on page 1 when the settings now give another page size than the earlier view had', async () => {
+    const { containerEl: notOfferedEl, view: notOfferedView } = createHarness({ initialState: { isPageSizeChosen: true, page: 2, pageSize: 10 }, pageSizes: [25, 50] });
+    await notOfferedView.setItems(ITEMS);
+    expect(getSummary(notOfferedEl)).toBe('Page 1 of 5, total items: 120');
+
+    const { containerEl: notChosenEl, view: notChosenView } = createHarness({ initialState: { isPageSizeChosen: false, page: 2, pageSize: 50 }, pageSizes: [25, 50] });
+    await notChosenView.setItems(ITEMS);
+    expect(getSummary(notChosenEl)).toBe('Page 1 of 5, total items: 120');
+  });
+
   it('falls back to 50 items per page when no page size is configured', async () => {
     const { containerEl, renderedPages, view } = createHarness({ pageSizes: [] });
     await view.setItems(ITEMS);
@@ -478,6 +499,7 @@ function createHarness(params: Partial<Omit<PagedViewComponentConstructorParams<
   });
   const view = new PagedViewComponent<number>({
     containerEl,
+    initialState: params.initialState ?? null,
     pagerPlacement: params.pagerPlacement ?? 'below',
     pageSizes: params.pageSizes ?? [25],
     renderPage(pageItems, pageEl, component): void {
