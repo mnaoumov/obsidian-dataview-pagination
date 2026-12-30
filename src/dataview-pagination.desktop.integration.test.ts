@@ -14,6 +14,7 @@ import {
 
 interface DataviewIndex {
   readonly initialized: boolean;
+  readonly pages: ReadonlyMap<string, unknown>;
 }
 
 interface DataviewPaginationPluginHost {
@@ -124,6 +125,7 @@ beforeAll(async () => {
     until: (isInitialized) => isInitialized,
     vaultPath: vaultPath()
   });
+  await waitUntilIndexed(NUMBERS_PATH);
 }, TEST_TIMEOUT_IN_MILLISECONDS);
 
 describe('paging real Dataview views', () => {
@@ -378,7 +380,7 @@ async function editSettings(values: Record<string, boolean | string>): Promise<v
 }
 
 /**
- * Creates a note and opens it in reading view.
+ * Creates a note and, once `Dataview` has indexed it, opens it in reading view.
  *
  * @param notePath - The note path.
  * @param noteContent - The note content.
@@ -386,10 +388,21 @@ async function editSettings(values: Record<string, boolean | string>): Promise<v
 async function openNote(notePath: string, noteContent: string): Promise<void> {
   await evalInObsidian({
     async callback({ app, content, path }): Promise<void> {
-      const note = await app.vault.create(path, content);
-      await app.workspace.getLeaf(false).openFile(note, { state: { mode: 'preview' } });
+      await app.vault.create(path, content);
     },
     input: { content: noteContent, path: notePath },
+    vaultPath: vaultPath()
+  });
+  await waitUntilIndexed(notePath);
+  await evalInObsidian({
+    async callback({ app, path }): Promise<void> {
+      const note = app.vault.getFileByPath(path);
+      if (!note) {
+        throw new Error(`No ${path}.`);
+      }
+      await app.workspace.getLeaf(false).openFile(note, { state: { mode: 'preview' } });
+    },
+    input: { path: notePath },
     vaultPath: vaultPath()
   });
 }
@@ -433,6 +446,24 @@ async function waitForSummary(expectedSummary: string): Promise<string> {
     timeoutInMilliseconds: POLL_TIMEOUT_IN_MILLISECONDS,
     timeoutMessage: `the pager to read ${expectedSummary}`,
     until: (text) => text === expectedSummary,
+    vaultPath: vaultPath()
+  });
+}
+
+/**
+ * Waits until `Dataview` has indexed a note. A view opened before that is drawn again once the index catches up, which
+ * takes its pager out of the document, possibly between finding a button and clicking it.
+ *
+ * @param notePath - The note path.
+ */
+async function waitUntilIndexed(notePath: string): Promise<void> {
+  await pollInObsidian({
+    input: { path: notePath },
+    // eslint-disable-next-line no-restricted-syntax -- A closure runs inside Obsidian, where no cast helper can be imported, and `Dataview` publishes no plugin type.
+    poll: ({ app, path }) => (app.plugins.getPlugin('dataview') as unknown as DataviewPluginHost | null)?.index.pages.has(path) ?? false,
+    timeoutInMilliseconds: POLL_TIMEOUT_IN_MILLISECONDS,
+    timeoutMessage: `Dataview to index ${notePath}`,
+    until: (isIndexed) => isIndexed,
     vaultPath: vaultPath()
   });
 }
