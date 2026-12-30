@@ -19,11 +19,23 @@ const FALLBACK_PAGE_SIZE = 50;
  */
 export interface PagedViewComponentConstructorParams<T> {
   readonly containerEl: HTMLElement;
+  /**
+   * Where an earlier view of the same result was left. It is ignored when its page size is no longer offered.
+   */
+  readonly initialState: null | PagedViewState;
   readonly pagerPlacement: PagerPlacement;
   readonly pageSizes: readonly number[];
   readonly renderPage: RenderPage<T>;
   readonly shouldScrollToTopOnPageChange: boolean;
   readonly shouldShowPagerForShortResults: boolean;
+}
+
+/**
+ * What the reader has chosen in a paged view.
+ */
+export interface PagedViewState {
+  readonly page: number;
+  readonly pageSize: number;
 }
 
 /**
@@ -93,6 +105,10 @@ export class PagedViewComponent<T> extends ComponentEx {
     super();
     this.pageSizes = params.pageSizes;
     this.pageSize = params.pageSizes[0] ?? FALLBACK_PAGE_SIZE;
+    if (params.initialState && this.getPageSizeChoices().includes(params.initialState.pageSize)) {
+      this.page = params.initialState.page;
+      this.pageSize = params.initialState.pageSize;
+    }
     this.renderPage = params.renderPage;
     this.shouldScrollToTopOnPageChange = params.shouldScrollToTopOnPageChange;
     this.shouldShowPagerForShortResults = params.shouldShowPagerForShortResults;
@@ -112,6 +128,24 @@ export class PagedViewComponent<T> extends ComponentEx {
       attr: { 'aria-atomic': 'true', 'aria-live': 'polite', 'role': 'status' },
       cls: 'dataview-pagination-status'
     });
+  }
+
+  /**
+   * Gets what the reader has chosen, for a later view of the same result to start from.
+   *
+   * @returns The page and the page size.
+   */
+  public getState(): PagedViewState {
+    return { page: this.page, pageSize: this.pageSize };
+  }
+
+  /**
+   * Tells whether the container was emptied. A view the script moved into another element still counts as present.
+   *
+   * @returns Whether the view's elements were taken out of the container.
+   */
+  public isRemoved(): boolean {
+    return this.contentEl.parentElement === null;
   }
 
   /**

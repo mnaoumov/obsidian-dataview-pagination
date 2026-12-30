@@ -13,9 +13,13 @@ import type {
   DataviewApi,
   DataviewPluginApi
 } from './dataview-api.ts';
-import type { RenderPage } from './paged-view-component.ts';
+import type {
+  PagedViewState,
+  RenderPage
+} from './paged-view-component.ts';
 import type { PluginSettings } from './plugin-settings.ts';
 
+import { BlockViews } from './block-views.ts';
 import { toPaginationApi } from './dataview-api.ts';
 import { PagedQueryComponent } from './paged-query-component.ts';
 import { PagedViewComponent } from './paged-view-component.ts';
@@ -37,6 +41,7 @@ export interface DataviewPaginationComponentConstructorParams {
  */
 export class DataviewPaginationComponent extends MonkeyAroundComponent {
   private readonly app: App;
+  private readonly blockViews = new BlockViews();
   private readonly getSettings: () => PluginSettings;
   private isRenderingPage = false;
   private patchedApi: DataviewApi | null = null;
@@ -69,11 +74,13 @@ export class DataviewPaginationComponent extends MonkeyAroundComponent {
 
   private createPagedView(
     containerEl: HTMLElement,
+    initialState: null | PagedViewState,
     renderPage: RenderPage<unknown>
   ): PagedViewComponent<unknown> {
     const settings = this.getSettings();
     return new PagedViewComponent<unknown>({
       containerEl,
+      initialState,
       pagerPlacement: settings.pagerPlacement,
       pageSizes: parsePageSizes(settings.pageSizes),
       renderPage,
@@ -109,21 +116,26 @@ export class DataviewPaginationComponent extends MonkeyAroundComponent {
           return fallback();
         }
         const settings = this.getSettings();
-        component.addChild(
-          new PagedQueryComponent({
-            api,
-            containerEl: container,
-            filePath,
-            pagerPlacement: settings.pagerPlacement,
-            pageSizes: parsePageSizes(settings.pageSizes),
-            renderFallback: (fallbackEl, fallbackComponent): Promise<void> => originalMethodBound(source, fallbackEl, fallbackComponent, filePath),
-            renderList: (values, pageEl, pageComponent): Promise<void> => this.renderUnpaged(() => api.list(values, pageEl, pageComponent, filePath)),
-            renderTable: (headers, values, pageEl, pageComponent): Promise<void> => this.renderUnpaged(() => api.table(headers, values, pageEl, pageComponent, filePath)),
-            shouldScrollToTopOnPageChange: settings.shouldScrollToTopOnPageChange,
-            shouldShowPagerForShortResults: settings.shouldShowPagerForShortResults,
-            source
-          })
-        );
+        this.blockViews.add({
+          containerEl: container,
+          createView: (initialState) =>
+            new PagedQueryComponent({
+              api,
+              containerEl: container,
+              filePath,
+              initialState,
+              pagerPlacement: settings.pagerPlacement,
+              pageSizes: parsePageSizes(settings.pageSizes),
+              renderFallback: (fallbackEl, fallbackComponent): Promise<void> => originalMethodBound(source, fallbackEl, fallbackComponent, filePath),
+              renderList: (values, pageEl, pageComponent): Promise<void> => this.renderUnpaged(() => api.list(values, pageEl, pageComponent, filePath)),
+              renderTable: (headers, values, pageEl, pageComponent): Promise<void> => this.renderUnpaged(() => api.table(headers, values, pageEl, pageComponent, filePath)),
+              shouldScrollToTopOnPageChange: settings.shouldScrollToTopOnPageChange,
+              shouldShowPagerForShortResults: settings.shouldShowPagerForShortResults,
+              source
+            }),
+          kind: 'query',
+          owner: component
+        });
         return noopAsync();
       }
     });
@@ -137,9 +149,12 @@ export class DataviewPaginationComponent extends MonkeyAroundComponent {
         if (this.shouldPassThrough() || !isIterable(values)) {
           return fallback();
         }
-        const pagedView = component.addChild(
-          this.createPagedView(container, (pageItems, pageEl, pageComponent) => originalMethodBound(pageItems, pageEl, pageComponent, filePath))
-        );
+        const pagedView = this.blockViews.add({
+          containerEl: container,
+          createView: (initialState) => this.createPagedView(container, initialState, (pageItems, pageEl, pageComponent) => originalMethodBound(pageItems, pageEl, pageComponent, filePath)),
+          kind: 'list',
+          owner: component
+        });
         return pagedView.setItems([...values]);
       }
     });
@@ -153,9 +168,12 @@ export class DataviewPaginationComponent extends MonkeyAroundComponent {
         if (this.shouldPassThrough() || !isIterable(values)) {
           return fallback();
         }
-        const pagedView = component.addChild(
-          this.createPagedView(container, (pageItems, pageEl, pageComponent) => originalMethodBound(headers, pageItems, pageEl, pageComponent, filePath))
-        );
+        const pagedView = this.blockViews.add({
+          containerEl: container,
+          createView: (initialState) => this.createPagedView(container, initialState, (pageItems, pageEl, pageComponent) => originalMethodBound(headers, pageItems, pageEl, pageComponent, filePath)),
+          kind: 'table',
+          owner: component
+        });
         return pagedView.setItems([...values]);
       }
     });

@@ -6,7 +6,10 @@ import type {
 import { noopAsync } from '@mnaoumov/typescript-lib/function';
 import { waitForAllAsyncOperations } from '@mnaoumov/typescript-test-toolkit/async-operation-tracking';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
-import { Component } from 'obsidian';
+import {
+  Component,
+  MarkdownRenderChild
+} from 'obsidian';
 import { App } from 'obsidian-test-mocks/obsidian';
 import {
   afterEach,
@@ -50,6 +53,15 @@ interface ListCall {
   readonly containerEl: HTMLElement;
   readonly filePath: string;
   readonly values: unknown;
+}
+
+/**
+ * A `dataviewjs` block, whose script `Dataview` runs again on every refresh.
+ */
+interface ScriptBlock {
+  readonly containerEl: HTMLElement;
+  readonly owner: ObsidianComponent;
+  readonly run: (script: () => Promise<void>) => Promise<void>;
 }
 
 interface TableCall {
@@ -230,6 +242,94 @@ describe('DataviewPaginationComponent', () => {
     expect(containerEl.textContent).toBe(ORIGINAL_OUTPUT);
   });
 
+  it('keeps the page and the page size of each view in a dataviewjs block when its script runs again, and unloads the earlier views', async () => {
+    const { api, settings } = createHarness();
+    settings.pageSizes = '25, 10';
+    const { containerEl, owner, run } = createScriptBlock();
+    async function script(): Promise<void> {
+      await api.table(['Number'], rows(), containerEl, owner, FILE_PATH);
+      await api.list(numbers(), containerEl, owner, FILE_PATH);
+      await api.table(['Number'], rows(), containerEl, owner, FILE_PATH);
+    }
+    await run(script);
+    const selectEl = containerEl.querySelector<HTMLSelectElement>(':scope select');
+    if (!selectEl) {
+      throw new Error('No page size dropdown.');
+    }
+    selectEl.value = '10';
+    selectEl.trigger('change');
+    await waitForAllAsyncOperations();
+    await clickNext(containerEl, 0);
+    await clickNext(containerEl, 1);
+    await clickNext(containerEl, 2);
+    await clickNext(containerEl, 2);
+    const summaries = ['Page 2 of 6, total items: 60', 'Page 2 of 3, total items: 60', 'Page 3 of 3, total items: 60'];
+    expect(getSummaries(containerEl)).toEqual(summaries);
+    const earlierViews = [...owner._children];
+
+    await run(script);
+
+    expect(getSummaries(containerEl)).toEqual(summaries);
+    expect(earlierViews.map((view) => view._loaded)).toEqual([false, false, false]);
+    expect(owner._children).toHaveLength(earlierViews.length);
+  });
+
+  it('keeps the page of a query a dataviewjs script executes, and stops the earlier run of it', async () => {
+    const { api } = createHarness();
+    api.result = { successful: true, value: { headers: ['Number'], type: 'table', values: rows() } };
+    const { containerEl, owner, run } = createScriptBlock();
+    function script(): Promise<void> {
+      return api.execute('TABLE x', containerEl, owner, FILE_PATH);
+    }
+    await run(script);
+    await clickNext(containerEl, 0);
+
+    await run(script);
+
+    expect(getSummaries(containerEl)).toEqual(['Page 2 of 3, total items: 60']);
+    expect(owner._children).toHaveLength(1);
+  });
+
+  it('counts tables and lists apart, and keeps the page of a view that is missing from one run', async () => {
+    const { api } = createHarness();
+    const { containerEl, owner, run } = createScriptBlock();
+    function drawList(): Promise<void> {
+      return api.list(numbers(), containerEl, owner, FILE_PATH);
+    }
+    function drawTable(): Promise<void> {
+      return api.table(['Number'], rows(), containerEl, owner, FILE_PATH);
+    }
+    await run(drawTable);
+    await clickNext(containerEl, 0);
+
+    await run(async () => {
+      await drawList();
+      await drawTable();
+    });
+    expect(getSummaries(containerEl)).toEqual(['Page 1 of 3, total items: 60', 'Page 2 of 3, total items: 60']);
+
+    await run(drawList);
+    await run(async () => {
+      await drawTable();
+      await drawTable();
+    });
+    expect(getSummaries(containerEl)).toEqual(['Page 2 of 3, total items: 60', 'Page 1 of 3, total items: 60']);
+  });
+
+  it('starts on page 1 when a script fills a container of its own again', async () => {
+    const { api } = createHarness();
+    const { containerEl, owner } = createScriptBlock();
+    const resultEl = containerEl.createDiv();
+    await api.table(['Number'], rows(), resultEl, owner, FILE_PATH);
+    await clickNext(resultEl, 0);
+    expect(getSummary(resultEl)).toBe('Page 2 of 3, total items: 60');
+
+    resultEl.empty();
+    await api.table(['Number'], rows(), resultEl, owner, FILE_PATH);
+
+    expect(getSummary(resultEl)).toBe('Page 1 of 3, total items: 60');
+  });
+
   it('passes TASK and CALENDAR queries straight to the original execute', async () => {
     const { api } = createHarness();
     const containerEl = createDiv();
@@ -291,6 +391,16 @@ describe('DataviewPaginationComponent', () => {
   });
 });
 
+async function clickNext(containerEl: HTMLElement, pagerIndex: number): Promise<void> {
+  const pagerEl = containerEl.querySelectorAll(':scope .dataview-pagination-pager')[pagerIndex];
+  const buttonEl = [...(pagerEl?.querySelectorAll<HTMLButtonElement>(':scope button') ?? [])].find((button) => button.textContent === 'Next');
+  if (!buttonEl) {
+    throw new Error('No Next button.');
+  }
+  buttonEl.click();
+  await waitForAllAsyncOperations();
+}
+
 function createHarness(): Harness {
   const app = App.createConfigured__().asOriginalType__();
   const api = new FakeDataviewApi(app);
@@ -313,6 +423,26 @@ function createOwner(): ObsidianComponent {
   owner.load();
   loadedComponents.push(owner);
   return owner;
+}
+
+function createScriptBlock(): ScriptBlock {
+  const containerEl = createDiv();
+  const owner = new MarkdownRenderChild(containerEl);
+  owner.load();
+  loadedComponents.push(owner);
+  return {
+    containerEl,
+    owner,
+    async run(script): Promise<void> {
+      containerEl.empty();
+      await script();
+      await waitForAllAsyncOperations();
+    }
+  };
+}
+
+function getSummaries(containerEl: HTMLElement): string[] {
+  return [...containerEl.querySelectorAll(':scope .dataview-pagination-summary')].map((summaryEl) => summaryEl.textContent);
 }
 
 function getSummary(containerEl: HTMLElement): string {
