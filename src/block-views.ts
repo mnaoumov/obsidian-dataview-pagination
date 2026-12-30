@@ -5,11 +5,10 @@ import { MarkdownRenderChild } from 'obsidian';
 import type { PagedViewState } from './paged-view-component.ts';
 
 /**
- * A view that can tell when its elements are gone and what the reader had chosen in it.
+ * A view that can tell what the reader had chosen in it.
  */
 export interface BlockView {
   readonly getState: () => null | PagedViewState;
-  readonly isRemoved: () => boolean;
 }
 
 /**
@@ -21,15 +20,17 @@ export type BlockViewKind = 'list' | 'query' | 'table';
  * Parameters for {@link BlockViews.add}.
  */
 export interface BlockViewsAddParams<TView extends BlockView & Component> {
-  readonly containerEl: HTMLElement;
   readonly createView: (initialState: null | PagedViewState) => TView;
   readonly kind: BlockViewKind;
   readonly owner: Component;
 }
 
-interface Block {
-  readonly states: Map<string, null | PagedViewState>;
-  readonly views: Set<TrackedView>;
+/**
+ * `Dataview`'s renderer of a `dataviewjs` block or an inline `$=` query, which runs the script once per `render` call.
+ */
+interface ScriptRenderer {
+  // eslint-disable-next-line typescript-dev-toolkit/readonly-interface-members -- The method is wrapped on the instance to follow the runs.
+  render: () => Promise<void>;
 }
 
 interface TrackedView {
@@ -38,15 +39,56 @@ interface TrackedView {
   readonly view: BlockView & Component;
 }
 
+class Block {
+  private isScriptRunning = true;
+  private runNumber = 0;
+  private readonly states = new Map<string, null | PagedViewState>();
+  private views: readonly TrackedView[] = [];
+
+  /**
+   * Follows the runs of a script. The first run is already under way, because a block is followed from its first view on.
+   *
+   * @param owner - The renderer that runs the script.
+   */
+  public constructor(private readonly owner: Component & ScriptRenderer) {
+    const originalRender = owner.render.bind(owner);
+    owner.render = async (): Promise<void> => {
+      this.runNumber++;
+      const { runNumber } = this;
+      this.isScriptRunning = true;
+      this.endEarlierRun();
+      try {
+        await originalRender();
+      } finally {
+        // An earlier run may end after this one began.
+        this.isScriptRunning &&= runNumber !== this.runNumber;
+      }
+    };
+  }
+
+  public add<TView extends BlockView & Component>(createView: (initialState: null | PagedViewState) => TView, kind: BlockViewKind): TView {
+    const position = this.views.filter((trackedView) => trackedView.kind === kind).length;
+    const key = `${kind}-${String(position)}`;
+    // Once the script has ended, a view comes from something the reader did, such as picking a filter, and is a new result.
+    const view = this.owner.addChild(createView(this.isScriptRunning ? this.states.get(key) ?? null : null));
+    this.views = [...this.views, { key, kind, view }];
+    return view;
+  }
+
+  private endEarlierRun(): void {
+    for (const { key, view } of this.views) {
+      this.states.set(key, view.getState());
+      this.owner.removeChild(view);
+    }
+    this.views = [];
+  }
+}
+
 /**
- * Carries the page and the page size of the views in a `dataviewjs` block over to the next run of its script.
+ * Carries the page and the page size of the views a `dataviewjs` script draws over to the next run of the script.
  *
- * On a refresh `Dataview` empties the block and runs the whole script again with the same component, so a view whose
- * elements were taken out of the block belongs to an earlier run. It is unloaded, and the next view of the same kind at
- * the same position starts where it was.
- *
- * Only the block's own container counts. A script fills a container of its own again also when the reader picks another
- * filter, and the new result has to start on page 1.
+ * On a refresh `Dataview` runs the whole script again with the same component. The views of the earlier run are then
+ * unloaded, and the n-th view of each kind starts where the n-th of that kind was.
  */
 export class BlockViews {
   private readonly blocks = new WeakMap<Component, Block>();
@@ -59,27 +101,20 @@ export class BlockViews {
    * @returns The view, loaded when its owner is.
    */
   public add<TView extends BlockView & Component>(params: BlockViewsAddParams<TView>): TView {
-    const { containerEl, createView, kind, owner } = params;
-    if (!(owner instanceof MarkdownRenderChild) || owner.containerEl !== containerEl) {
+    const { createView, kind, owner } = params;
+    if (!isScriptRenderer(owner)) {
       return owner.addChild(createView(null));
     }
 
-    const block = this.blocks.get(owner) ?? { states: new Map<string, null | PagedViewState>(), views: new Set<TrackedView>() };
-    this.blocks.set(owner, block);
-    for (const trackedView of block.views) {
-      if (!trackedView.view.isRemoved()) {
-        continue;
-      }
-
-      block.states.set(trackedView.key, trackedView.view.getState());
-      block.views.delete(trackedView);
-      owner.removeChild(trackedView.view);
+    let block = this.blocks.get(owner);
+    if (!block) {
+      block = new Block(owner);
+      this.blocks.set(owner, block);
     }
-
-    const position = [...block.views].filter((trackedView) => trackedView.kind === kind).length;
-    const key = `${kind}-${String(position)}`;
-    const newView = owner.addChild(createView(block.states.get(key) ?? null));
-    block.views.add({ key, kind, view: newView });
-    return newView;
+    return block.add(createView, kind);
   }
+}
+
+function isScriptRenderer(owner: Component): owner is Component & ScriptRenderer {
+  return owner instanceof MarkdownRenderChild && 'render' in owner && typeof owner.render === 'function';
 }

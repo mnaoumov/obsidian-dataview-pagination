@@ -98,6 +98,8 @@ dv.container.dataset.childCount = String(dv.component._children.length);
 \`\`\`
 `;
 
+const INLINE_NOTE_CONTENT = `Inline: \`$= dv.table(['Number'], Array.from({ length: ${String(ITEM_COUNT)} }, (_, index) => [index + 1]))\`\n`;
+
 const FILLER_LINE_COUNT = 80;
 const LONG_NOTE_CONTENT = `${Array.from({ length: FILLER_LINE_COUNT }, (_, index) => `Filler paragraph ${String(index + 1)}.`).join('\n\n')}\n\n${TABLE_NOTE_CONTENT}`;
 
@@ -124,7 +126,7 @@ beforeAll(async () => {
       await app.plugins.loadManifests();
       await app.plugins.enablePlugin('dataview');
       // eslint-disable-next-line no-restricted-syntax -- A closure runs inside Obsidian, where no cast helper can be imported, and `Dataview` publishes no plugin type.
-      await (app.plugins.getPlugin('dataview') as unknown as DataviewPluginHost).updateSettings({ enableDataviewJs: true });
+      await (app.plugins.getPlugin('dataview') as unknown as DataviewPluginHost).updateSettings({ enableDataviewJs: true, enableInlineDataviewJs: true });
       const numbers = Array.from({ length: itemCount }, (_, index) => `  - ${String(index + 1)}`).join('\n');
       await app.vault.create(numbersPath, `---\nnumbers:\n${numbers}\n---\n`);
     },
@@ -412,6 +414,18 @@ describe('paging real Dataview views', () => {
 
     expect(await waitForSummary(expectedSummary)).toBe(expectedSummary);
     expect(await getScriptChildCount()).toBe(childCount);
+  });
+
+  it('keeps the page of an inline dataviewjs view when Dataview runs the script again', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {
+    await openNote('Inline refresh.md', INLINE_NOTE_CONTENT);
+    await waitForSummary(`Page 1 of 5, total items: ${String(ITEM_COUNT)}`);
+    await clickNextButton();
+    const expectedSummary = `Page 2 of 5, total items: ${String(ITEM_COUNT)}`;
+    await waitForSummary(expectedSummary);
+
+    await refreshView('Inline refresh trigger.md');
+
+    expect(await waitForSummary(expectedSummary)).toBe(expectedSummary);
   });
 
   it('runs the query again when the vault changes, keeping the current page', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {

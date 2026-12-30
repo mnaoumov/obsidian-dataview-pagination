@@ -60,7 +60,7 @@ interface ListCall {
  */
 interface ScriptBlock {
   readonly containerEl: HTMLElement;
-  readonly owner: ObsidianComponent;
+  readonly owner: FakeScriptRenderer;
   readonly run: (script: () => Promise<void>) => Promise<void>;
 }
 
@@ -123,6 +123,18 @@ class FakeDataviewApi implements DataviewApi {
     expect(component).toBeInstanceOf(Component);
     this.tableCalls.push({ containerEl, filePath, headers, values });
     return noopAsync();
+  }
+}
+
+/**
+ * Stands in for `Dataview`'s renderer of a `dataviewjs` block: every `render` empties the block and runs the script.
+ */
+class FakeScriptRenderer extends MarkdownRenderChild {
+  public script: () => Promise<void> = noopAsync;
+
+  public async render(): Promise<void> {
+    this.containerEl.empty();
+    await this.script();
   }
 }
 
@@ -316,18 +328,66 @@ describe('DataviewPaginationComponent', () => {
     expect(getSummaries(containerEl)).toEqual(['Page 2 of 3, total items: 60', 'Page 1 of 3, total items: 60']);
   });
 
-  it('starts on page 1 when a script fills a container of its own again', async () => {
+  it('keeps the page through a run whose query failed, and stops the failed one', async () => {
     const { api } = createHarness();
-    const { containerEl, owner } = createScriptBlock();
-    const resultEl = containerEl.createDiv();
-    await api.table(['Number'], rows(), resultEl, owner, FILE_PATH);
-    await clickNext(resultEl, 0);
-    expect(getSummary(resultEl)).toBe('Page 2 of 3, total items: 60');
+    const goodResult: DataviewResult = { successful: true, value: { headers: ['Number'], type: 'table', values: rows() } };
+    const { containerEl, owner, run } = createScriptBlock();
+    function script(): Promise<void> {
+      return api.execute('TABLE x', containerEl, owner, FILE_PATH);
+    }
+    api.result = goodResult;
+    await run(script);
+    await clickNext(containerEl, 0);
 
-    resultEl.empty();
-    await api.table(['Number'], rows(), resultEl, owner, FILE_PATH);
+    api.result = { successful: false };
+    await run(script);
+    expect(containerEl.textContent).toBe(ORIGINAL_OUTPUT);
 
-    expect(getSummary(resultEl)).toBe('Page 1 of 3, total items: 60');
+    api.result = goodResult;
+    await run(script);
+    expect(getSummaries(containerEl)).toEqual(['Page 2 of 3, total items: 60']);
+    expect(owner._children).toHaveLength(1);
+  });
+
+  it('tells views apart when the script moves one into an element of its own', async () => {
+    const { api } = createHarness();
+    const { containerEl, owner, run } = createScriptBlock();
+    async function script(): Promise<void> {
+      await api.table(['Number'], rows(), containerEl, owner, FILE_PATH);
+      const wrapperEl = createDiv();
+      wrapperEl.append(...containerEl.children);
+      await api.table(['Number'], rows(), containerEl, owner, FILE_PATH);
+      containerEl.prepend(wrapperEl);
+    }
+    await run(script);
+    await clickNext(containerEl, 1);
+    const summaries = ['Page 1 of 3, total items: 60', 'Page 2 of 3, total items: 60'];
+    expect(getSummaries(containerEl)).toEqual(summaries);
+
+    await run(script);
+
+    expect(getSummaries(containerEl)).toEqual(summaries);
+    expect(owner._children).toHaveLength(2);
+  });
+
+  it('starts on page 1 when a view is drawn after the script ended, such as for another filter', async () => {
+    const { api } = createHarness();
+    const { containerEl, owner, run } = createScriptBlock();
+    function draw(): Promise<void> {
+      return api.table(['Number'], rows(), containerEl, owner, FILE_PATH);
+    }
+    async function drawTwice(): Promise<void> {
+      await draw();
+      await draw();
+    }
+    await run(drawTwice);
+    await clickNext(containerEl, 1);
+    await run(draw);
+
+    containerEl.empty();
+    await draw();
+
+    expect(getSummaries(containerEl)).toEqual(['Page 1 of 3, total items: 60']);
   });
 
   it('passes TASK and CALENDAR queries straight to the original execute', async () => {
@@ -427,15 +487,15 @@ function createOwner(): ObsidianComponent {
 
 function createScriptBlock(): ScriptBlock {
   const containerEl = createDiv();
-  const owner = new MarkdownRenderChild(containerEl);
+  const owner = new FakeScriptRenderer(containerEl);
   owner.load();
   loadedComponents.push(owner);
   return {
     containerEl,
     owner,
     async run(script): Promise<void> {
-      containerEl.empty();
-      await script();
+      owner.script = script;
+      await owner.render();
       await waitForAllAsyncOperations();
     }
   };

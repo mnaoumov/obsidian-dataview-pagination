@@ -167,16 +167,15 @@ describe('PagedQueryComponent', () => {
   });
 
   it('starts where an earlier view was left, and still reports that when no result was drawn', async () => {
-    const initialState = { page: 2, pageSize: PAGE_SIZE };
+    const initialState = { isPageSizeChosen: false, page: 2, pageSize: PAGE_SIZE };
     const { component, containerEl } = await createHarness(tableResult(ITEM_COUNT), initialState);
     expect(getSummary(containerEl)).toBe('Page 2 of 3, total items: 30');
     clickNext(containerEl);
     await waitForAllAsyncOperations();
-    expect(component.getState()).toEqual({ page: 3, pageSize: PAGE_SIZE });
+    expect(component.getState()).toEqual({ ...initialState, page: 3 });
 
     const { component: failedComponent } = await createHarness({ successful: false }, initialState);
     expect(failedComponent.getState()).toEqual(initialState);
-    expect(failedComponent.isRemoved()).toBe(false);
   });
 
   it('leaves the container alone when its query ends after it was unloaded', async () => {

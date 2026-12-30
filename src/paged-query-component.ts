@@ -60,15 +60,6 @@ export class PagedQueryComponent extends ComponentEx {
     return this.pagedView?.getState() ?? this.params.initialState;
   }
 
-  /**
-   * Tells whether the drawn result was taken out of the container.
-   *
-   * @returns Whether it was. A query that drew no pages yet was not.
-   */
-  public isRemoved(): boolean {
-    return this.pagedView?.isRemoved() ?? false;
-  }
-
   public override onload(): void {
     super.onload();
     this.lastRevision = this.params.api.index.revision;

@@ -117,7 +117,6 @@ export class DataviewPaginationComponent extends MonkeyAroundComponent {
         }
         const settings = this.getSettings();
         this.blockViews.add({
-          containerEl: container,
           createView: (initialState) =>
             new PagedQueryComponent({
               api,
@@ -150,7 +149,6 @@ export class DataviewPaginationComponent extends MonkeyAroundComponent {
           return fallback();
         }
         const pagedView = this.blockViews.add({
-          containerEl: container,
           createView: (initialState) => this.createPagedView(container, initialState, (pageItems, pageEl, pageComponent) => originalMethodBound(pageItems, pageEl, pageComponent, filePath)),
           kind: 'list',
           owner: component
@@ -169,7 +167,6 @@ export class DataviewPaginationComponent extends MonkeyAroundComponent {
           return fallback();
         }
         const pagedView = this.blockViews.add({
-          containerEl: container,
           createView: (initialState) => this.createPagedView(container, initialState, (pageItems, pageEl, pageComponent) => originalMethodBound(headers, pageItems, pageEl, pageComponent, filePath)),
           kind: 'table',
           owner: component
