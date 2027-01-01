@@ -75,6 +75,10 @@ interface TableCall {
  * Stands in for the plugin API: each renderer records what it was asked to draw, which is what the patches change.
  */
 class FakeDataviewApi implements DataviewApi {
+  /**
+   * What drawing a table waits for.
+   */
+  public drawing = noopAsync();
   public readonly executeCalls: ExecuteCall[] = [];
   public readonly index = { revision: 1 };
   public readonly listCalls: ListCall[] = [];
@@ -122,7 +126,7 @@ class FakeDataviewApi implements DataviewApi {
   public table(headers: string[], values: unknown, containerEl: HTMLElement, component: ObsidianComponent, filePath: string): Promise<void> {
     expect(component).toBeInstanceOf(Component);
     this.tableCalls.push({ containerEl, filePath, headers, values });
-    return noopAsync();
+    return this.drawing;
   }
 }
 
@@ -408,6 +412,32 @@ describe('DataviewPaginationComponent', () => {
     await run(script);
     endOvertakenRun?.();
     await overtakenRun;
+
+    expect(activeDocument.activeElement).toBe(getJumpInput(containerEl, 0));
+    expect(getJumpInput(containerEl, 0).value).toBe('2');
+  });
+
+  it('keeps the focus and the typed page number of a view that is drawn after its script ended', async () => {
+    const { api } = createHarness();
+    const { containerEl, owner, run } = createScriptBlock();
+    activeDocument.body.append(containerEl);
+    let drawn = noopAsync();
+    function script(): Promise<void> {
+      drawn = api.table(['Number'], rows(), containerEl, owner, FILE_PATH);
+      return noopAsync();
+    }
+    await run(script);
+    getJumpInput(containerEl, 0).focus();
+    getJumpInput(containerEl, 0).value = '2';
+
+    let endDrawing: (() => void) | undefined;
+    api.drawing = new Promise((resolve) => {
+      endDrawing = resolve;
+    });
+    await run(script);
+    expect(getSummaries(containerEl)).toEqual([]);
+    endDrawing?.();
+    await drawn;
 
     expect(activeDocument.activeElement).toBe(getJumpInput(containerEl, 0));
     expect(getJumpInput(containerEl, 0).value).toBe('2');
