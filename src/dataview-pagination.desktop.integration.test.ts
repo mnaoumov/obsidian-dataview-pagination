@@ -49,6 +49,8 @@ const ADDED_ITEM_COUNT = 10;
 const PAGE_SIZE = 25;
 const LARGER_PAGE_SIZE = 50;
 const JUMP_PAGE = 4;
+const LONG_PAGE_COUNT = 20;
+const LONG_ITEM_COUNT = LONG_PAGE_COUNT * PAGE_SIZE;
 const PAGED_VIEW_COUNT = 3;
 const POLL_TIMEOUT_IN_MILLISECONDS = 30_000;
 const TEST_TIMEOUT_IN_MILLISECONDS = 120_000;
@@ -95,6 +97,11 @@ dv.container.dataset.childCount = String(dv.component._children.length);
 const SCRIPT_QUERY_NOTE_CONTENT = `\`\`\`dataviewjs
 dv.execute('TABLE WITHOUT ID item AS "Number" WHERE file.name = "Numbers" FLATTEN numbers AS item');
 dv.container.dataset.childCount = String(dv.component._children.length);
+\`\`\`
+`;
+
+const LONG_SCRIPT_NOTE_CONTENT = `\`\`\`dataviewjs
+dv.table(['Number'], Array.from({ length: ${String(LONG_ITEM_COUNT)} }, (_, index) => [index + 1]));
 \`\`\`
 `;
 
@@ -428,6 +435,65 @@ describe('paging real Dataview views', () => {
     expect(await waitForSummary(expectedSummary)).toBe(expectedSummary);
   });
 
+  it('keeps a half-typed page number and its focus when Dataview runs the script again', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {
+    await openNote('Script jump refresh.md', LONG_SCRIPT_NOTE_CONTENT);
+    await waitForSummary(`Page 1 of ${String(LONG_PAGE_COUNT)}, total items: ${String(LONG_ITEM_COUNT)}`);
+    await clickPagerControl('input[type="number"]');
+    await pressKeyInObsidian('1');
+
+    await refreshView('Script jump refresh trigger.md');
+
+    // The second digit goes to whatever holds the focus, at the caret, so it makes 12 only when the box kept both.
+    await pressKeyInObsidian('2');
+    await pressKeyInObsidian('Enter');
+    const expectedSummary = `Page 12 of ${String(LONG_PAGE_COUNT)}, total items: ${String(LONG_ITEM_COUNT)}`;
+    expect(await waitForSummary(expectedSummary)).toBe(expectedSummary);
+  });
+
+  it('keeps the focus on an open page size dropdown when Dataview runs the script again', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {
+    await openNote('Script page size refresh.md', SCRIPT_NOTE_CONTENT);
+    await waitForSummary(`Page 1 of 5, total items: ${String(ITEM_COUNT)}`);
+    await clickPagerControl('select');
+
+    await refreshView('Script page size refresh trigger.md');
+
+    const isFocused = await evalInObsidian({
+      callback({ app, pagerSelector }): boolean {
+        const selectEl = app.workspace.getMostRecentLeaf()?.view.containerEl.querySelector(`${pagerSelector} select`);
+        return !!selectEl && selectEl.ownerDocument.activeElement === selectEl;
+      },
+      input: { pagerSelector: PAGER_SELECTOR },
+      vaultPath: vaultPath()
+    });
+    expect(isFocused).toBe(true);
+  });
+
+  it('turns a page on Enter on Next, also after Dataview runs the script again', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {
+    await openNote('Script keyboard.md', SCRIPT_QUERY_NOTE_CONTENT);
+    await waitForSummary(`Page 1 of 5, total items: ${String(ITEM_COUNT)}`);
+    await clickNextButton();
+    await waitForSummary(`Page 2 of 5, total items: ${String(ITEM_COUNT)}`);
+
+    await refreshView('Script keyboard trigger.md');
+
+    await pressKeyInObsidian('Enter');
+    const expectedSummary = `Page 3 of 5, total items: ${String(ITEM_COUNT)}`;
+    expect(await waitForSummary(expectedSummary)).toBe(expectedSummary);
+  });
+
+  it('turns a page on Enter on Next, also after Dataview runs an inline script again', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {
+    await openNote('Inline keyboard.md', INLINE_NOTE_CONTENT);
+    await waitForSummary(`Page 1 of 5, total items: ${String(ITEM_COUNT)}`);
+    await clickNextButton();
+    await waitForSummary(`Page 2 of 5, total items: ${String(ITEM_COUNT)}`);
+
+    await refreshView('Inline keyboard trigger.md');
+
+    await pressKeyInObsidian('Enter');
+    const expectedSummary = `Page 3 of 5, total items: ${String(ITEM_COUNT)}`;
+    expect(await waitForSummary(expectedSummary)).toBe(expectedSummary);
+  });
+
   it('runs the query again when the vault changes, keeping the current page', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {
     await openNote('Refresh.md', TABLE_NOTE_CONTENT);
     await waitForSummary(`Page 1 of 5, total items: ${String(ITEM_COUNT)}`);
@@ -512,6 +578,26 @@ async function clickNextButton(pagerIndex = 0): Promise<void> {
       await clickElement({ element: buttonEl });
     },
     input: { index: pagerIndex, pagerSelector: PAGER_SELECTOR },
+    vaultPath: vaultPath()
+  });
+}
+
+/**
+ * Clicks a control of the first pager, which gives it the focus.
+ *
+ * @param controlSelector - The selector of the control within the pager.
+ */
+async function clickPagerControl(controlSelector: string): Promise<void> {
+  await evalInObsidian({
+    async callback({ app, lib: { clickElement }, selector }): Promise<void> {
+      const controlEl = app.workspace.getMostRecentLeaf()?.view.containerEl.querySelector<HTMLElement>(selector);
+      if (!controlEl) {
+        throw new Error(`No ${selector}.`);
+      }
+      controlEl.scrollIntoView({ block: 'center' });
+      await clickElement({ element: controlEl });
+    },
+    input: { selector: `${PAGER_SELECTOR} ${controlSelector}` },
     vaultPath: vaultPath()
   });
 }

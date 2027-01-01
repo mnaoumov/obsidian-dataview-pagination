@@ -75,6 +75,10 @@ interface TableCall {
  * Stands in for the plugin API: each renderer records what it was asked to draw, which is what the patches change.
  */
 class FakeDataviewApi implements DataviewApi {
+  /**
+   * What drawing a table waits for.
+   */
+  public drawing = noopAsync();
   public readonly executeCalls: ExecuteCall[] = [];
   public readonly index = { revision: 1 };
   public readonly listCalls: ListCall[] = [];
@@ -122,7 +126,23 @@ class FakeDataviewApi implements DataviewApi {
   public table(headers: string[], values: unknown, containerEl: HTMLElement, component: ObsidianComponent, filePath: string): Promise<void> {
     expect(component).toBeInstanceOf(Component);
     this.tableCalls.push({ containerEl, filePath, headers, values });
-    return noopAsync();
+    return this.drawing;
+  }
+}
+
+/**
+ * Stands in for `Dataview`'s renderer of an inline `$=` query: it draws outside the document, and replaces the earlier
+ * output when the script has ended.
+ */
+class FakeInlineScriptRenderer extends MarkdownRenderChild {
+  public script: (containerEl: HTMLElement) => Promise<void> = noopAsync;
+  private targetEl = this.containerEl.createSpan();
+
+  public async render(): Promise<void> {
+    const newTargetEl = createSpan();
+    await this.script(newTargetEl);
+    this.targetEl.replaceWith(newTargetEl);
+    this.targetEl = newTargetEl;
   }
 }
 
@@ -141,6 +161,7 @@ class FakeScriptRenderer extends MarkdownRenderChild {
 const loadedComponents: ObsidianComponent[] = [];
 
 afterEach(() => {
+  activeDocument.body.empty();
   for (const component of loadedComponents.splice(0)) {
     component.unload();
   }
@@ -328,6 +349,140 @@ describe('DataviewPaginationComponent', () => {
     expect(getSummaries(containerEl)).toEqual(['Page 2 of 3, total items: 60', 'Page 1 of 3, total items: 60']);
   });
 
+  it('keeps the focus and the typed page number of a view when its script runs again', async () => {
+    const { api } = createHarness();
+    const { containerEl, owner, run } = createScriptBlock();
+    activeDocument.body.append(containerEl);
+    async function script(): Promise<void> {
+      await api.table(['Number'], rows(), containerEl, owner, FILE_PATH);
+      await api.list(numbers(), containerEl, owner, FILE_PATH);
+    }
+    await run(script);
+    const jumpEl = getJumpInput(containerEl, 1);
+    jumpEl.focus();
+    jumpEl.value = '2';
+
+    await run(script);
+
+    const newJumpEl = getJumpInput(containerEl, 1);
+    expect(newJumpEl).not.toBe(jumpEl);
+    expect(activeDocument.activeElement).toBe(newJumpEl);
+    expect(newJumpEl.value).toBe('2');
+    expect(getJumpInput(containerEl, 0).value).toBe('');
+  });
+
+  it('keeps the focus and the typed page number of an inline view, which is put into the document after it is drawn', async () => {
+    const { api } = createHarness();
+    const containerEl = activeDocument.body.createDiv();
+    const owner = new FakeInlineScriptRenderer(containerEl);
+    owner.load();
+    loadedComponents.push(owner);
+    owner.script = (targetEl): Promise<void> => api.table(['Number'], rows(), targetEl, owner, FILE_PATH);
+    await owner.render();
+    const jumpEl = getJumpInput(containerEl, 0);
+    jumpEl.focus();
+    jumpEl.value = '2';
+
+    await owner.render();
+
+    const newJumpEl = getJumpInput(containerEl, 0);
+    expect(newJumpEl).not.toBe(jumpEl);
+    expect(activeDocument.activeElement).toBe(newJumpEl);
+    expect(newJumpEl.value).toBe('2');
+  });
+
+  it('keeps the focus and the typed page number when a run is overtaken before it draws the view', async () => {
+    const { api } = createHarness();
+    const { containerEl, owner, run } = createScriptBlock();
+    activeDocument.body.append(containerEl);
+    function script(): Promise<void> {
+      return api.table(['Number'], rows(), containerEl, owner, FILE_PATH);
+    }
+    await run(script);
+    await run(script);
+    getJumpInput(containerEl, 0).focus();
+    getJumpInput(containerEl, 0).value = '2';
+
+    let endOvertakenRun: (() => void) | undefined;
+    owner.script = (): Promise<void> =>
+      new Promise((resolve) => {
+        endOvertakenRun = resolve;
+      });
+    const overtakenRun = owner.render();
+    await run(script);
+    endOvertakenRun?.();
+    await overtakenRun;
+
+    expect(activeDocument.activeElement).toBe(getJumpInput(containerEl, 0));
+    expect(getJumpInput(containerEl, 0).value).toBe('2');
+  });
+
+  it('keeps the focus and the typed page number of a view that is drawn after its script ended', async () => {
+    const { api } = createHarness();
+    const { containerEl, owner, run } = createScriptBlock();
+    activeDocument.body.append(containerEl);
+    let drawn = noopAsync();
+    function script(): Promise<void> {
+      drawn = api.table(['Number'], rows(), containerEl, owner, FILE_PATH);
+      return noopAsync();
+    }
+    await run(script);
+    getJumpInput(containerEl, 0).focus();
+    getJumpInput(containerEl, 0).value = '2';
+
+    let endDrawing: (() => void) | undefined;
+    api.drawing = new Promise((resolve) => {
+      endDrawing = resolve;
+    });
+    await run(script);
+    expect(getSummaries(containerEl)).toEqual([]);
+    endDrawing?.();
+    await drawn;
+
+    expect(activeDocument.activeElement).toBe(getJumpInput(containerEl, 0));
+    expect(getJumpInput(containerEl, 0).value).toBe('2');
+  });
+
+  it('does not bring the focus back to a view that is missing from one run', async () => {
+    const { api } = createHarness();
+    const { containerEl, owner, run } = createScriptBlock();
+    activeDocument.body.append(containerEl);
+    function script(): Promise<void> {
+      return api.table(['Number'], rows(), containerEl, owner, FILE_PATH);
+    }
+    await run(script);
+    getJumpInput(containerEl, 0).focus();
+
+    await run(noopAsync);
+    await run(script);
+
+    expect(getSummary(containerEl)).toBe('Page 1 of 3, total items: 60');
+    expect(activeDocument.activeElement).toBe(activeDocument.body);
+  });
+
+  it('does not bring the focus back after a run whose query failed', async () => {
+    const { api } = createHarness();
+    const goodResult: DataviewResult = { successful: true, value: { headers: ['Number'], type: 'table', values: rows() } };
+    const { containerEl, owner, run } = createScriptBlock();
+    activeDocument.body.append(containerEl);
+    function script(): Promise<void> {
+      return api.execute('TABLE x', containerEl, owner, FILE_PATH);
+    }
+    api.result = goodResult;
+    await run(script);
+    getJumpInput(containerEl, 0).focus();
+    await run(script);
+    expect(activeDocument.activeElement).toBe(getJumpInput(containerEl, 0));
+
+    api.result = { successful: false };
+    await run(script);
+    api.result = goodResult;
+    await run(script);
+
+    expect(getSummary(containerEl)).toBe('Page 1 of 3, total items: 60');
+    expect(activeDocument.activeElement).toBe(activeDocument.body);
+  });
+
   it('keeps the page through a run whose query failed, and stops the failed one', async () => {
     const { api } = createHarness();
     const goodResult: DataviewResult = { successful: true, value: { headers: ['Number'], type: 'table', values: rows() } };
@@ -499,6 +654,14 @@ function createScriptBlock(): ScriptBlock {
       await waitForAllAsyncOperations();
     }
   };
+}
+
+function getJumpInput(containerEl: HTMLElement, pagerIndex: number): HTMLInputElement {
+  const jumpEl = containerEl.querySelectorAll<HTMLInputElement>(':scope input[type="number"]')[pagerIndex];
+  if (!jumpEl) {
+    throw new Error('No jump box.');
+  }
+  return jumpEl;
 }
 
 function getSummaries(containerEl: HTMLElement): string[] {

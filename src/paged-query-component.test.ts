@@ -62,6 +62,7 @@ class FakeDataviewApi implements DataviewApi {
 const components: PagedQueryComponent[] = [];
 
 afterEach(() => {
+  activeDocument.body.empty();
   for (const component of components.splice(0)) {
     component.unload();
   }
@@ -167,15 +168,32 @@ describe('PagedQueryComponent', () => {
   });
 
   it('starts where an earlier view was left, and still reports that when no result was drawn', async () => {
-    const initialState = { isPageSizeChosen: false, page: 2, pageSize: PAGE_SIZE };
+    const initialState = { isPageSizeChosen: false, page: 2, pagers: [], pageSize: PAGE_SIZE };
     const { component, containerEl } = await createHarness(tableResult(ITEM_COUNT), initialState);
     expect(getSummary(containerEl)).toBe('Page 2 of 3, total items: 30');
     clickNext(containerEl);
     await waitForAllAsyncOperations();
-    expect(component.getState()).toEqual({ ...initialState, page: 3 });
+    expect(component.getState()).toEqual({ ...initialState, page: 3, pagers: [{ focusedControl: null, jumpText: '' }] });
 
     const { component: failedComponent } = await createHarness({ successful: false }, initialState);
     expect(failedComponent.getState()).toEqual(initialState);
+  });
+
+  it('gives the focus of an earlier view back once, not again when the result turns into another type', async () => {
+    const initialState: PagedViewState = { isPageSizeChosen: false, page: 1, pagers: [{ focusedControl: 'jump', jumpText: '' }], pageSize: PAGE_SIZE };
+    const { api, containerEl } = await createHarness(tableResult(ITEM_COUNT), initialState);
+    const focusedEl = activeDocument.activeElement;
+    expect(focusedEl?.tagName).toBe('INPUT');
+    expect(containerEl.contains(focusedEl)).toBe(true);
+
+    api.result = { successful: true, value: { type: 'list', values: Array.from({ length: ITEM_COUNT }, (_, index) => index + 1) } };
+    api.index.revision++;
+    api.app.workspace.trigger('dataview:refresh-views');
+    await waitForAllAsyncOperations();
+
+    expect(getSummary(containerEl)).toBe('Page 1 of 3, total items: 30');
+    expect(focusedEl?.isConnected).toBe(false);
+    expect(activeDocument.activeElement).toBe(activeDocument.body);
   });
 
   it('leaves the container alone when its query ends after it was unloaded', async () => {
@@ -203,7 +221,7 @@ function clickNext(containerEl: HTMLElement): void {
 async function createHarness(result: DataviewResult, initialState: null | PagedViewState = null): Promise<Harness> {
   const api = new FakeDataviewApi();
   api.result = result;
-  const containerEl = createDiv();
+  const containerEl = activeDocument.body.createDiv();
   vi.spyOn(containerEl, 'isShown').mockReturnValue(true);
   const fallbackCalls: Component[] = [];
   const listCalls: unknown[][] = [];

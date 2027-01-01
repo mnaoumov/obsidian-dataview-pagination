@@ -9,7 +9,10 @@ import {
   vi
 } from 'vitest';
 
-import type { PagedViewComponentConstructorParams } from './paged-view-component.ts';
+import type {
+  PagedViewComponentConstructorParams,
+  PagerControl
+} from './paged-view-component.ts';
 
 import { PagedViewComponent } from './paged-view-component.ts';
 
@@ -460,8 +463,9 @@ describe('PagedViewComponent', () => {
   });
 
   it('starts on the page and the page size of an earlier view', async () => {
-    const initialState = { isPageSizeChosen: true, page: 2, pageSize: 50 };
+    const initialState = { isPageSizeChosen: true, page: 2, pagers: [{ focusedControl: null, jumpText: '' }], pageSize: 50 };
     const { containerEl, renderedPages, view } = createHarness({ initialState, pageSizes: [25, 50] });
+    expect(view.getState()).toEqual(initialState);
     await view.setItems(ITEMS);
 
     expect(renderedPages).toEqual([ITEMS.slice(50, 100)]);
@@ -471,13 +475,59 @@ describe('PagedViewComponent', () => {
   });
 
   it('starts on page 1 when the settings now give another page size than the earlier view had', async () => {
-    const { containerEl: notOfferedEl, view: notOfferedView } = createHarness({ initialState: { isPageSizeChosen: true, page: 2, pageSize: 10 }, pageSizes: [25, 50] });
+    const { containerEl: notOfferedEl, view: notOfferedView } = createHarness({ initialState: { isPageSizeChosen: true, page: 2, pagers: [], pageSize: 10 }, pageSizes: [25, 50] });
     await notOfferedView.setItems(ITEMS);
     expect(getSummary(notOfferedEl)).toBe('Page 1 of 5, total items: 120');
 
-    const { containerEl: notChosenEl, view: notChosenView } = createHarness({ initialState: { isPageSizeChosen: false, page: 2, pageSize: 50 }, pageSizes: [25, 50] });
+    const { containerEl: notChosenEl, view: notChosenView } = createHarness({ initialState: { isPageSizeChosen: false, page: 2, pagers: [], pageSize: 50 }, pageSizes: [25, 50] });
     await notChosenView.setItems(ITEMS);
     expect(getSummary(notChosenEl)).toBe('Page 1 of 5, total items: 120');
+  });
+
+  it.each<PagerControl>(['first', 'jump', 'last', 'next', 'pageSize', 'previous', 2])('gives the focus and the typed page number of an earlier view back when the %s control had it', async (focusedControl) => {
+    const initialState = { isPageSizeChosen: false, page: 2, pagers: [{ focusedControl: null, jumpText: '' }, { focusedControl, jumpText: '4' }], pageSize: 25 };
+    const { containerEl, view } = createHarness({ initialState, pagerPlacement: 'both' });
+    activeDocument.body.append(containerEl);
+    await view.setItems(ITEMS);
+
+    expect(view.getState()).toEqual(initialState);
+    expect(getPager(containerEl, 'below').contains(activeDocument.activeElement)).toBe(true);
+    expect(getJumpInput(getPager(containerEl, 'above')).value).toBe('');
+    expect(getJumpInput(getPager(containerEl, 'below')).value).toBe('4');
+  });
+
+  it.each<PagerControl>(['next', 5])('gives the focus to the current page when the %s control cannot take it back', async (focusedControl) => {
+    const { containerEl, view } = createHarness({ initialState: { isPageSizeChosen: false, page: 3, pagers: [{ focusedControl, jumpText: '' }], pageSize: 25 } });
+    activeDocument.body.append(containerEl);
+
+    await view.setItems(ITEMS.slice(0, 60));
+
+    expect(getSummary(containerEl)).toBe('Page 3 of 3, total items: 60');
+    expect(activeDocument.activeElement).toBe(getButton(containerEl, '3'));
+  });
+
+  it('leaves the focus where the reader moved it before the view was drawn, and keeps the typed page number', async () => {
+    const { containerEl, view } = createHarness({ initialState: { isPageSizeChosen: false, page: 1, pagers: [{ focusedControl: 'jump', jumpText: '4' }], pageSize: 25 } });
+    activeDocument.body.append(containerEl);
+    const outsideEl = activeDocument.body.createEl('input');
+    outsideEl.focus();
+
+    await view.setItems(ITEMS);
+
+    expect(activeDocument.activeElement).toBe(outsideEl);
+    expect(getJumpInput(containerEl).value).toBe('4');
+  });
+
+  it('does not bring the focus back to a pager that only a later refresh shows', async () => {
+    const { containerEl, view } = createHarness({ initialState: { isPageSizeChosen: false, page: 1, pagers: [{ focusedControl: 'jump', jumpText: '4' }], pageSize: 25 } });
+    activeDocument.body.append(containerEl);
+    await view.setItems([1, 2, 3]);
+    expect(view.getState().pagers).toEqual([]);
+
+    await view.setItems(ITEMS);
+
+    expect(activeDocument.activeElement).toBe(activeDocument.body);
+    expect(getJumpInput(containerEl).value).toBe('');
   });
 
   it('falls back to 50 items per page when no page size is configured', async () => {
