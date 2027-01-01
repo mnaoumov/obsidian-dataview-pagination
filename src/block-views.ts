@@ -4,11 +4,14 @@ import { MarkdownRenderChild } from 'obsidian';
 
 import type { PagedViewState } from './paged-view-component.ts';
 
+import { withoutPagerStates } from './paged-view-component.ts';
+
 /**
- * A view that can tell what the reader had chosen in it.
+ * A view that can tell what the reader had chosen and was doing in it, and put that back in the view after it.
  */
 export interface BlockView {
   readonly getState: () => null | PagedViewState;
+  readonly restorePagers: () => void;
 }
 
 /**
@@ -55,13 +58,19 @@ class Block {
     owner.render = async (): Promise<void> => {
       this.runNumber++;
       const { runNumber } = this;
-      this.isScriptRunning = true;
       this.endEarlierRun();
+      this.isScriptRunning = true;
       try {
         await originalRender();
       } finally {
         // An earlier run may end after this one began.
-        this.isScriptRunning &&= runNumber !== this.runNumber;
+        if (runNumber === this.runNumber) {
+          this.isScriptRunning = false;
+          // An inline query draws outside the document and replaces the earlier output only at the end of its run.
+          for (const { view } of this.views) {
+            view.restorePagers();
+          }
+        }
       }
     };
   }
@@ -75,7 +84,16 @@ class Block {
     return view;
   }
 
+  /**
+   * Runs before the block is emptied, so each view can still tell which of its controls has the focus. What a view that
+   * the earlier run left out had is dropped, unless that run is still going and may not have got to the view yet.
+   */
   private endEarlierRun(): void {
+    if (!this.isScriptRunning) {
+      for (const [key, state] of this.states) {
+        this.states.set(key, withoutPagerStates(state));
+      }
+    }
     for (const { key, view } of this.views) {
       this.states.set(key, view.getState());
       this.owner.removeChild(view);
@@ -85,10 +103,12 @@ class Block {
 }
 
 /**
- * Carries the page and the page size of the views a `dataviewjs` script draws over to the next run of the script.
+ * Carries the page, the page size, a half-typed page number and the keyboard focus of the views a `dataviewjs` script
+ * draws over to the next run of the script.
  *
  * On a refresh `Dataview` runs the whole script again with the same component. The views of the earlier run are then
- * unloaded, and the n-th view of each kind starts where the n-th of that kind was.
+ * unloaded, and the n-th view of each kind starts where the n-th of that kind was. An open page size dropdown closes,
+ * because its element leaves the document, and the new one gets the focus.
  */
 export class BlockViews {
   private readonly blocks = new WeakMap<Component, Block>();

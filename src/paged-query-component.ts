@@ -12,7 +12,10 @@ import type {
 } from './paged-view-component.ts';
 import type { PagerPlacement } from './pagination.ts';
 
-import { PagedViewComponent } from './paged-view-component.ts';
+import {
+  PagedViewComponent,
+  withoutPagerStates
+} from './paged-view-component.ts';
 
 /**
  * Parameters for {@link PagedQueryComponent}.
@@ -39,6 +42,7 @@ export interface PagedQueryComponentConstructorParams {
  */
 export class PagedQueryComponent extends ComponentEx {
   private fallbackComponent: Component | null = null;
+  private initialState: null | PagedViewState;
   private lastRevision = -1;
   private pagedView: null | PagedViewComponent<unknown> = null;
   private readonly params: PagedQueryComponentConstructorParams;
@@ -49,15 +53,16 @@ export class PagedQueryComponent extends ComponentEx {
     super();
     const { api, containerEl, filePath, initialState, pagerPlacement, pageSizes, renderFallback, renderList, renderTable, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults, source } = params;
     this.params = { api, containerEl, filePath, initialState, pagerPlacement, pageSizes, renderFallback, renderList, renderTable, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults, source };
+    this.initialState = initialState;
   }
 
   /**
    * Gets what the reader has chosen, or what this view was to start from while its query is still running.
    *
-   * @returns The page and the page size, if any.
+   * @returns The page, the page size and the state of the pagers, if any.
    */
   public getState(): null | PagedViewState {
-    return this.pagedView?.getState() ?? this.params.initialState;
+    return this.pagedView?.getState() ?? this.initialState;
   }
 
   public override onload(): void {
@@ -70,8 +75,17 @@ export class PagedQueryComponent extends ComponentEx {
     this.register(this.params.containerEl.onNodeInserted(maybeRefresh));
   }
 
+  /**
+   * Puts back what the reader was doing in the pagers of the earlier view, if the result is drawn by now.
+   */
+  public restorePagers(): void {
+    this.pagedView?.restorePagers();
+  }
+
   private createPagedView(value: DataviewQueryResult): PagedViewComponent<unknown> {
-    const { containerEl, initialState, pagerPlacement, pageSizes, renderList, renderTable, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults } = this.params;
+    const { containerEl, pagerPlacement, pageSizes, renderList, renderTable, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults } = this.params;
+    const { initialState } = this;
+    this.initialState = withoutPagerStates(initialState);
     const renderPage: RenderPage<unknown> = value.type === 'table'
       ? (pageItems, pageEl, component): Promise<void> => renderTable(value.headers, pageItems as unknown[][], pageEl, component)
       : (pageItems, pageEl, component): Promise<void> => renderList(pageItems, pageEl, component);
@@ -114,6 +128,7 @@ export class PagedQueryComponent extends ComponentEx {
 
     if (!result.successful || !result.value) {
       this.reset();
+      this.initialState = withoutPagerStates(this.initialState);
       this.fallbackComponent = this.addChild(new Component());
       await renderFallback(containerEl, this.fallbackComponent);
       return;

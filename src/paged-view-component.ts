@@ -39,7 +39,27 @@ export interface PagedViewState {
    */
   readonly isPageSizeChosen: boolean;
   readonly page: number;
+  /**
+   * What the reader was doing in each pager, in the order of the pagers. It is empty when no pager was shown.
+   */
+  readonly pagers: readonly PagerState[];
   readonly pageSize: number;
+}
+
+/**
+ * A control of a pager. A number is the button of that page.
+ */
+export type PagerControl = 'first' | 'jump' | 'last' | 'next' | 'pageSize' | 'previous' | number;
+
+/**
+ * What the reader was doing in one pager.
+ */
+export interface PagerState {
+  readonly focusedControl: null | PagerControl;
+  /**
+   * The page number typed into the jump box and not yet jumped to.
+   */
+  readonly jumpText: string;
 }
 
 /**
@@ -101,6 +121,10 @@ export class PagedViewComponent<T> extends ComponentEx {
   private readonly pagerEls: readonly HTMLElement[];
   private pageSize: number;
   private readonly pageSizes: readonly number[];
+  /**
+   * What the reader was doing in the pagers of the earlier view, until it is put back.
+   */
+  private pendingPagerStates: null | readonly PagerState[] = null;
   private readonly renderPage: RenderPage<T>;
   private readonly shouldScrollToTopOnPageChange: boolean;
   private readonly shouldShowPagerForShortResults: boolean;
@@ -115,6 +139,7 @@ export class PagedViewComponent<T> extends ComponentEx {
       this.isPageSizeChosen = initialState.isPageSizeChosen;
       this.page = initialState.page;
       this.pageSize = initialState.pageSize;
+      this.pendingPagerStates = initialState.pagers;
     }
     this.renderPage = params.renderPage;
     this.shouldScrollToTopOnPageChange = params.shouldScrollToTopOnPageChange;
@@ -138,12 +163,37 @@ export class PagedViewComponent<T> extends ComponentEx {
   }
 
   /**
-   * Gets what the reader has chosen, for a later view of the same result to start from.
+   * Gets what the reader has chosen and was doing, for a later view of the same result to start from. The focus can
+   * only be read while the view is still in the document.
    *
-   * @returns The page and the page size.
+   * @returns The page, the page size and the state of the pagers.
    */
   public getState(): PagedViewState {
-    return { isPageSizeChosen: this.isPageSizeChosen, page: this.page, pageSize: this.pageSize };
+    return {
+      isPageSizeChosen: this.isPageSizeChosen,
+      page: this.page,
+      pagers: this.pendingPagerStates ?? [...this.pagerControls.values()].map((controls) => getPagerState(controls)),
+      pageSize: this.pageSize
+    };
+  }
+
+  /**
+   * Puts back what the reader was doing in the pagers of the earlier view, once. It does nothing before the pagers are
+   * drawn, which then do it themselves if they are in the document. A view drawn outside it cannot take the focus, so
+   * whoever puts it into the document calls this afterwards.
+   */
+  public restorePagers(): void {
+    if (this.pagerControls.size === 0) {
+      return;
+    }
+    const pagerStates = this.pendingPagerStates ?? [];
+    this.pendingPagerStates = null;
+    for (const [index, controls] of [...this.pagerControls.values()].entries()) {
+      const pagerState = pagerStates[index];
+      if (pagerState) {
+        restorePagerState(controls, pagerState);
+      }
+    }
   }
 
   /**
@@ -327,12 +377,29 @@ export class PagedViewComponent<T> extends ComponentEx {
       }
     }
 
+    if (!isPagerVisible) {
+      this.pendingPagerStates = null;
+    } else if (this.containerEl.isConnected) {
+      this.restorePagers();
+    }
+
     // Only a changed text is written, so a refresh that leaves the summary as it was announces nothing.
     const statusText = isPagerVisible ? this.getSummaryText(pageCount) : '';
     if (this.statusEl.textContent !== statusText) {
       this.statusEl.setText(statusText);
     }
   }
+}
+
+/**
+ * Forgets what the reader was doing in the pagers. That is for the very next view only: brought back any later, the focus
+ * would move while the reader is busy elsewhere.
+ *
+ * @param state - The state of a view, if any.
+ * @returns The page and the page size alone, if any.
+ */
+export function withoutPagerStates(state: null | PagedViewState): null | PagedViewState {
+  return state && { ...state, pagers: [] };
 }
 
 function createEllipsis(navigationEl: HTMLElement): HTMLElement {
@@ -346,6 +413,24 @@ function createPagerEl(containerEl: HTMLElement, placement: 'above' | 'below', l
   });
 }
 
+function getControlEls(controls: PagerControls): ReadonlyMap<PagerControl, HTMLButtonElement | HTMLInputElement | HTMLSelectElement> {
+  const { firstEl, jumpEl, lastEl, nextEl, pageNumbers, previousEl, selectEl } = controls;
+  return new Map<PagerControl, HTMLButtonElement | HTMLInputElement | HTMLSelectElement>([
+    ['first', firstEl],
+    ['jump', jumpEl],
+    ['last', lastEl],
+    ['next', nextEl],
+    ['pageSize', selectEl],
+    ['previous', previousEl],
+    ...ensureNonNullable(pageNumbers).buttonEls
+  ]);
+}
+
+function getPagerState(controls: PagerControls): PagerState {
+  const [focusedControl = null] = [...getControlEls(controls)].find(([, el]) => isFocused(el)) ?? [];
+  return { focusedControl, jumpText: controls.jumpEl.value };
+}
+
 /**
  * Tells whether an element holds its document's focus, also in a window that is not the active one, for which
  * `isActiveElement()` says no.
@@ -355,4 +440,23 @@ function createPagerEl(containerEl: HTMLElement, placement: 'above' | 'below', l
  */
 function isFocused(el: HTMLElement): boolean {
   return el.ownerDocument.activeElement === el;
+}
+
+/**
+ * Puts back what the reader was doing in the same pager of the earlier view. The focus went to the document body with that
+ * pager, so a focus that is anywhere else by now was moved by the reader and stays there.
+ *
+ * @param controls - The controls of the pager.
+ * @param pagerState - What the reader was doing.
+ */
+function restorePagerState(controls: PagerControls, pagerState: PagerState): void {
+  const { jumpEl, pageNumbers } = controls;
+  const { focusedControl, jumpText } = pagerState;
+  jumpEl.value = jumpText;
+  if (focusedControl === null || !isFocused(jumpEl.ownerDocument.body)) {
+    return;
+  }
+  const controlEl = getControlEls(controls).get(focusedControl);
+  const focusableEl = controlEl && !controlEl.disabled ? controlEl : ensureNonNullable(pageNumbers).currentEl;
+  focusableEl.focus({ preventScroll: true });
 }
