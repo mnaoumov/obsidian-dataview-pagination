@@ -29,7 +29,7 @@ interface Harness {
   readonly containerEl: HTMLElement;
   readonly fallbackCalls: Component[];
   readonly listCalls: unknown[][];
-  readonly scrolledEls: HTMLElement[];
+  readonly scrolledEls: Element[];
   readonly tableCalls: TableCall[];
   readonly viewEl: HTMLElement;
 }
@@ -206,7 +206,7 @@ describe('PagedQueryComponent', () => {
     await waitForAllAsyncOperations();
 
     expect(scrolledEls).toHaveLength(1);
-    expect(scrolledEls[0]).toBe(viewEl);
+    expect(scrolledEls[0]).toBe(viewEl.querySelector('.dataview-pagination-content'));
   });
 
   it('leaves the container alone when its query ends after it was unloaded', async () => {
@@ -264,13 +264,11 @@ async function createHarness(result: DataviewResult, initialState: null | PagedV
   });
   const viewEl = ensureNonNullable(containerEl.querySelector<HTMLElement>(':scope > div'));
   vi.spyOn(viewEl, 'isShown').mockReturnValue(true);
-  const scrolledEls: HTMLElement[] = [];
-  for (const el of [containerEl, viewEl]) {
-    // Jsdom has no `scrollIntoView`.
-    el.scrollIntoView = (): void => {
-      scrolledEls.push(el);
-    };
-  }
+  const scrolledEls: Element[] = [];
+  // Jsdom has no `scrollIntoView`. The element to scroll to is drawn only once the query has ended, so every element gets one.
+  Element.prototype.scrollIntoView = function scrollIntoView(this: Element): void {
+    scrolledEls.push(this);
+  };
   component.load();
   components.push(component);
   await waitForAllAsyncOperations();

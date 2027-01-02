@@ -5,8 +5,7 @@ import {
   afterEach,
   describe,
   expect,
-  it,
-  vi
+  it
 } from 'vitest';
 
 import type {
@@ -24,6 +23,7 @@ interface Harness {
   readonly pageComponents: Component[];
   readonly renderedPages: number[][];
   readonly scrollCalls: ScrollIntoViewOptions[];
+  readonly scrolledEls: HTMLElement[];
   readonly view: PagedViewComponent<number>;
 }
 
@@ -269,6 +269,41 @@ describe('PagedViewComponent', () => {
     await waitForAllAsyncOperations();
 
     expect(scrollCalls).toEqual(Array.from({ length: 7 }, () => ({ block: 'start' })));
+  });
+
+  it('scrolls to the content when no pager stands above it, not to what else is in the container', async () => {
+    const { containerEl, scrolledEls, view } = createHarness({ pagerPlacement: 'below', shouldScrollToTopOnPageChange: true });
+    await view.setItems(ITEMS);
+
+    getButton(containerEl, 'Next').click();
+    await waitForAllAsyncOperations();
+
+    expect(scrolledEls).toHaveLength(1);
+    expect(scrolledEls[0]).toBe(containerEl.querySelector('.dataview-pagination-content'));
+  });
+
+  it.each(['above', 'both'] as const)('scrolls to the pager above the content when the placement is %s', async (pagerPlacement) => {
+    const { containerEl, scrolledEls, view } = createHarness({ pagerPlacement, shouldScrollToTopOnPageChange: true });
+    await view.setItems(ITEMS);
+
+    getButton(containerEl, 'Next').click();
+    await waitForAllAsyncOperations();
+
+    expect(scrolledEls).toHaveLength(1);
+    expect(scrolledEls[0]).toBe(getPager(containerEl, 'above'));
+  });
+
+  it('scrolls to the view after a script moved it into another element', async () => {
+    const { containerEl, scrolledEls, view } = createHarness({ shouldScrollToTopOnPageChange: true });
+    await view.setItems(ITEMS);
+    const wrapperEl = createDiv();
+    wrapperEl.append(...containerEl.children);
+
+    getButton(wrapperEl, 'Next').click();
+    await waitForAllAsyncOperations();
+
+    expect(scrolledEls).toHaveLength(1);
+    expect(scrolledEls[0]).toBe(wrapperEl.querySelector('.dataview-pagination-content'));
   });
 
   it('does not scroll on a refresh, even when asked to scroll on page changes', async () => {
@@ -544,9 +579,7 @@ function createHarness(params: Partial<Omit<PagedViewComponentConstructorParams<
   const renderedPages: number[][] = [];
   const pageComponents: Component[] = [];
   const scrollCalls: ScrollIntoViewOptions[] = [];
-  containerEl.scrollIntoView = vi.fn((options?: boolean | ScrollIntoViewOptions): void => {
-    scrollCalls.push(typeof options === 'object' ? options : {});
-  });
+  const scrolledEls: HTMLElement[] = [];
   const view = new PagedViewComponent<number>({
     containerEl,
     initialState: params.initialState ?? null,
@@ -560,9 +593,16 @@ function createHarness(params: Partial<Omit<PagedViewComponentConstructorParams<
     shouldScrollToTopOnPageChange: params.shouldScrollToTopOnPageChange ?? false,
     shouldShowPagerForShortResults: params.shouldShowPagerForShortResults ?? false
   });
+  for (const el of [containerEl, ...containerEl.querySelectorAll<HTMLElement>(':scope > *')]) {
+    // Jsdom has no `scrollIntoView`.
+    el.scrollIntoView = (options?: boolean | ScrollIntoViewOptions): void => {
+      scrollCalls.push(typeof options === 'object' ? options : {});
+      scrolledEls.push(el);
+    };
+  }
   view.load();
   views.push(view);
-  return { containerEl, pageComponents, renderedPages, scrollCalls, view };
+  return { containerEl, pageComponents, renderedPages, scrollCalls, scrolledEls, view };
 }
 
 function getButton(containerEl: HTMLElement, label: string): HTMLButtonElement {

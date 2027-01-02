@@ -18,6 +18,9 @@ const FALLBACK_PAGE_SIZE = 50;
  * Parameters for {@link PagedViewComponent}.
  */
 export interface PagedViewComponentConstructorParams<T> {
+  /**
+   * Where the view adds its elements, after whatever is there already. Other views may share it.
+   */
   readonly containerEl: HTMLElement;
   /**
    * Where an earlier view of the same result was left. It is ignored when the settings now give another page size.
@@ -111,7 +114,6 @@ interface PagerPageNumbers {
  * the pagers so that two pagers announce once, reads the page summary out whenever it changes.
  */
 export class PagedViewComponent<T> extends ComponentEx {
-  private readonly containerEl: HTMLElement;
   private readonly contentEl: HTMLElement;
   private isPageSizeChosen = false;
   private items: T[] = [];
@@ -129,6 +131,10 @@ export class PagedViewComponent<T> extends ComponentEx {
   private readonly shouldScrollToTopOnPageChange: boolean;
   private readonly shouldShowPagerForShortResults: boolean;
   private readonly statusEl: HTMLElement;
+  /**
+   * The first element of the view. The container is no stand-in for it, because other output can stand above the view there.
+   */
+  private readonly topEl: HTMLElement;
 
   public constructor(params: PagedViewComponentConstructorParams<T>) {
     super();
@@ -145,7 +151,6 @@ export class PagedViewComponent<T> extends ComponentEx {
     this.shouldScrollToTopOnPageChange = params.shouldScrollToTopOnPageChange;
     this.shouldShowPagerForShortResults = params.shouldShowPagerForShortResults;
     const { containerEl, pagerPlacement } = params;
-    this.containerEl = containerEl;
     const isBoth = pagerPlacement === 'both';
     const pagerEls: HTMLElement[] = [];
     if (pagerPlacement !== 'below') {
@@ -156,6 +161,7 @@ export class PagedViewComponent<T> extends ComponentEx {
       pagerEls.push(createPagerEl(containerEl, 'below', isBoth ? 'Pagination below the results' : 'Pagination'));
     }
     this.pagerEls = pagerEls;
+    this.topEl = pagerPlacement === 'below' ? this.contentEl : ensureNonNullable(pagerEls[0]);
     this.statusEl = containerEl.createDiv({
       attr: { 'aria-atomic': 'true', 'aria-live': 'polite', 'role': 'status' },
       cls: 'dataview-pagination-status'
@@ -296,7 +302,7 @@ export class PagedViewComponent<T> extends ComponentEx {
     this.page = page;
     await this.render();
     if (this.shouldScrollToTopOnPageChange) {
-      this.containerEl.scrollIntoView({ block: 'start' });
+      this.topEl.scrollIntoView({ block: 'start' });
     }
   }
 
@@ -379,7 +385,7 @@ export class PagedViewComponent<T> extends ComponentEx {
 
     if (!isPagerVisible) {
       this.pendingPagerStates = null;
-    } else if (this.containerEl.isConnected) {
+    } else if (this.contentEl.isConnected) {
       this.restorePagers();
     }
 
