@@ -100,6 +100,18 @@ dv.container.dataset.childCount = String(dv.component._children.length);
 \`\`\`
 `;
 
+// The first query takes longer to run than the ones after it, so the results are not drawn in the order of the calls.
+const SCRIPT_MIXED_NOTE_CONTENT = `\`\`\`dataviewjs
+dv.header(2, 'Kept heading');
+dv.execute('LIST WITHOUT ID item WHERE file.name = "Numbers" FLATTEN numbers AS item FLATTEN numbers AS other');
+dv.paragraph('Kept paragraph');
+dv.table(['Short'], [[1], [2], [3]]);
+dv.execute('TABLE WITHOUT ID item AS "Number" WHERE file.name = "Numbers" FLATTEN numbers AS item');
+dv.execute('TABLE WITHOUT ID item AS "Number" FROM "Numbers" WHERE (');
+dv.paragraph('Last paragraph');
+\`\`\`
+`;
+
 const LONG_SCRIPT_NOTE_CONTENT = `\`\`\`dataviewjs
 dv.table(['Number'], Array.from({ length: ${String(LONG_ITEM_COUNT)} }, (_, index) => [index + 1]));
 \`\`\`
@@ -423,6 +435,23 @@ describe('paging real Dataview views', () => {
     expect(await getScriptChildCount()).toBe(childCount);
   });
 
+  it('keeps everything a dataviewjs script drew around its queries, in the order of the calls', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {
+    await openNote('Script mixed.md', SCRIPT_MIXED_NOTE_CONTENT);
+    const listSummary = `Page 1 of ${String(ITEM_COUNT * ITEM_COUNT / PAGE_SIZE)}, total items: ${String(ITEM_COUNT * ITEM_COUNT)}`;
+    await waitForAllSummaries([listSummary, `Page 1 of 5, total items: ${String(ITEM_COUNT)}`]);
+    const expectedParts = ['Kept heading', 'list', 'Kept paragraph', 'table', 'table', 'error', 'Last paragraph'];
+    expect(await waitForScriptParts(expectedParts)).toEqual(expectedParts);
+
+    // The short table, which has an empty pager, comes between the two paged queries.
+    await clickNextButton(2);
+    const expectedSummaries = [listSummary, `Page 2 of 5, total items: ${String(ITEM_COUNT)}`];
+    await waitForAllSummaries(expectedSummaries);
+    await refreshView('Script mixed trigger.md');
+
+    expect(await waitForAllSummaries(expectedSummaries)).toEqual(expectedSummaries);
+    expect(await waitForScriptParts(expectedParts)).toEqual(expectedParts);
+  });
+
   it('keeps the page of an inline dataviewjs view when Dataview runs the script again', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {
     await openNote('Inline refresh.md', INLINE_NOTE_CONTENT);
     await waitForSummary(`Page 1 of 5, total items: ${String(ITEM_COUNT)}`);
@@ -731,6 +760,33 @@ async function waitForFirstCell(expectedText: string): Promise<string> {
     timeoutInMilliseconds: POLL_TIMEOUT_IN_MILLISECONDS,
     timeoutMessage: `the first cell to read ${expectedText}`,
     until: (text) => text === expectedText,
+    vaultPath: vaultPath()
+  });
+}
+
+/**
+ * Waits until the open `dataviewjs` block shows the given parts from top to bottom.
+ *
+ * @param expectedParts - The text of each heading and paragraph, and `list`, `table` or `error` for each result.
+ * @returns The parts shown.
+ */
+async function waitForScriptParts(expectedParts: string[]): Promise<string[]> {
+  return pollInObsidian({
+    poll: ({ app }) => {
+      const blockEl = app.workspace.getMostRecentLeaf()?.view.containerEl.querySelector(':scope .markdown-reading-view .block-language-dataviewjs');
+      return [...(blockEl?.querySelectorAll(':scope h2, :scope p, :scope ul.dataview, :scope table, :scope .dataview-error') ?? [])].map((el) => {
+        if (el.matches('.dataview-error')) {
+          return 'error';
+        }
+        if (el.matches('ul')) {
+          return 'list';
+        }
+        return el.matches('table') ? 'table' : el.textContent.trim();
+      });
+    },
+    timeoutInMilliseconds: POLL_TIMEOUT_IN_MILLISECONDS,
+    timeoutMessage: `the block to show ${expectedParts.join(' | ')}`,
+    until: (parts) => parts.join('\n') === expectedParts.join('\n'),
     vaultPath: vaultPath()
   });
 }
