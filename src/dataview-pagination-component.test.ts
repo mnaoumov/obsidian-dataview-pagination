@@ -3,7 +3,10 @@ import type {
   Plugin as ObsidianPlugin
 } from 'obsidian';
 
-import { noopAsync } from '@mnaoumov/typescript-lib/function';
+import {
+  noop,
+  noopAsync
+} from '@mnaoumov/typescript-lib/function';
 import { waitForAllAsyncOperations } from '@mnaoumov/typescript-test-toolkit/async-operation-tracking';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import {
@@ -271,7 +274,7 @@ describe('DataviewPaginationComponent', () => {
     await api.execute('TABLE broken(', containerEl, createOwner(), FILE_PATH);
     await waitForAllAsyncOperations();
 
-    expect(api.executeCalls).toEqual([{ containerEl, filePath: FILE_PATH, source: 'TABLE broken(' }]);
+    expect(api.executeCalls).toEqual([{ containerEl: containerEl.firstElementChild, filePath: FILE_PATH, source: 'TABLE broken(' }]);
     expect(containerEl.textContent).toBe(ORIGINAL_OUTPUT);
   });
 
@@ -321,6 +324,35 @@ describe('DataviewPaginationComponent', () => {
 
     expect(getSummaries(containerEl)).toEqual(['Page 2 of 3, total items: 60']);
     expect(owner._children).toHaveLength(1);
+  });
+
+  it('keeps what a dataviewjs script drew around its queries, in the order of the calls', async () => {
+    const { api } = createHarness();
+    const { containerEl, owner, run } = createScriptBlock();
+    api.result = { successful: false };
+    let endListQuery: () => void = noop;
+    // The first query ends after the second one.
+    vi.spyOn(api, 'query').mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        endListQuery = resolve;
+      });
+      return { successful: true, value: { type: 'list', values: numbers() } };
+    });
+
+    await run(async () => {
+      containerEl.createEl('h2', { text: 'Heading' });
+      await api.execute('LIST x', containerEl, owner, FILE_PATH);
+      containerEl.createEl('p', { text: 'Paragraph' });
+      await api.execute('TABLE broken(', containerEl, owner, FILE_PATH);
+      endListQuery();
+    });
+
+    const [headingEl, listEl, paragraphEl, errorEl, ...otherEls] = containerEl.children;
+    expect(headingEl?.textContent).toBe('Heading');
+    expect(listEl?.querySelectorAll(':scope .dataview-pagination-pager')).toHaveLength(1);
+    expect(paragraphEl?.textContent).toBe('Paragraph');
+    expect(errorEl?.textContent).toBe(ORIGINAL_OUTPUT);
+    expect(otherEls).toHaveLength(0);
   });
 
   it('counts tables and lists apart, and keeps the page of a view that is missing from one run', async () => {

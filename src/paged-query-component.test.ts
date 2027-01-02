@@ -1,6 +1,7 @@
 import type { Component } from 'obsidian';
 
 import { noopAsync } from '@mnaoumov/typescript-lib/function';
+import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 import { waitForAllAsyncOperations } from '@mnaoumov/typescript-test-toolkit/async-operation-tracking';
 import { App } from 'obsidian-test-mocks/obsidian';
 import {
@@ -28,7 +29,9 @@ interface Harness {
   readonly containerEl: HTMLElement;
   readonly fallbackCalls: Component[];
   readonly listCalls: unknown[][];
+  readonly scrolledEls: HTMLElement[];
   readonly tableCalls: TableCall[];
+  readonly viewEl: HTMLElement;
 }
 
 interface TableCall {
@@ -124,9 +127,9 @@ describe('PagedQueryComponent', () => {
   });
 
   it('does not run the query again while the view is hidden or Dataview\'s refresh is off', async () => {
-    const { api, containerEl } = await createHarness(tableResult(ITEM_COUNT));
+    const { api, viewEl } = await createHarness(tableResult(ITEM_COUNT));
     const querySpy = vi.spyOn(api, 'query');
-    const isShownSpy = vi.spyOn(containerEl, 'isShown').mockReturnValue(false);
+    const isShownSpy = vi.spyOn(viewEl, 'isShown').mockReturnValue(false);
 
     api.index.revision++;
     api.app.workspace.trigger('dataview:refresh-views');
@@ -196,6 +199,16 @@ describe('PagedQueryComponent', () => {
     expect(activeDocument.activeElement).toBe(activeDocument.body);
   });
 
+  it('scrolls to its own element on a page change, not to what else is in the container', async () => {
+    const { containerEl, scrolledEls, viewEl } = await createHarness(tableResult(ITEM_COUNT));
+
+    clickNext(containerEl);
+    await waitForAllAsyncOperations();
+
+    expect(scrolledEls).toHaveLength(1);
+    expect(scrolledEls[0]).toBe(viewEl);
+  });
+
   it('leaves the container alone when its query ends after it was unloaded', async () => {
     const { api, component, containerEl, fallbackCalls } = await createHarness(tableResult(ITEM_COUNT));
     api.result = { successful: false };
@@ -222,7 +235,6 @@ async function createHarness(result: DataviewResult, initialState: null | PagedV
   const api = new FakeDataviewApi();
   api.result = result;
   const containerEl = activeDocument.body.createDiv();
-  vi.spyOn(containerEl, 'isShown').mockReturnValue(true);
   const fallbackCalls: Component[] = [];
   const listCalls: unknown[][] = [];
   const tableCalls: TableCall[] = [];
@@ -246,14 +258,23 @@ async function createHarness(result: DataviewResult, initialState: null | PagedV
       tableCalls.push({ headers, values });
       return noopAsync();
     },
-    shouldScrollToTopOnPageChange: false,
+    shouldScrollToTopOnPageChange: true,
     shouldShowPagerForShortResults: false,
     source: 'TABLE x'
   });
+  const viewEl = ensureNonNullable(containerEl.querySelector<HTMLElement>(':scope > div'));
+  vi.spyOn(viewEl, 'isShown').mockReturnValue(true);
+  const scrolledEls: HTMLElement[] = [];
+  for (const el of [containerEl, viewEl]) {
+    // Jsdom has no `scrollIntoView`.
+    el.scrollIntoView = (): void => {
+      scrolledEls.push(el);
+    };
+  }
   component.load();
   components.push(component);
   await waitForAllAsyncOperations();
-  return { api, component, containerEl, fallbackCalls, listCalls, tableCalls };
+  return { api, component, containerEl, fallbackCalls, listCalls, scrolledEls, tableCalls, viewEl };
 }
 
 function getSummary(containerEl: HTMLElement): string {

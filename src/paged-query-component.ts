@@ -39,6 +39,10 @@ export interface PagedQueryComponentConstructorParams {
  * Runs a TABLE or LIST query, shows it one page at a time, and runs it again when the vault changes.
  *
  * A query that fails is handed back to `Dataview`, so its error message stays `Dataview`'s own.
+ *
+ * It draws into an element of its own, added to the container at once. A `dataviewjs` script draws everything into one
+ * container, so emptying that would take the script's other output with it, and the results of several queries would
+ * stand in the order the queries ended rather than in the order of the calls.
  */
 export class PagedQueryComponent extends ComponentEx {
   private fallbackComponent: Component | null = null;
@@ -48,12 +52,14 @@ export class PagedQueryComponent extends ComponentEx {
   private readonly params: PagedQueryComponentConstructorParams;
 
   private resultType: DataviewQueryResult['type'] | null = null;
+  private readonly viewEl: HTMLElement;
 
   public constructor(params: PagedQueryComponentConstructorParams) {
     super();
     const { api, containerEl, filePath, initialState, pagerPlacement, pageSizes, renderFallback, renderList, renderTable, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults, source } = params;
     this.params = { api, containerEl, filePath, initialState, pagerPlacement, pageSizes, renderFallback, renderList, renderTable, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults, source };
     this.initialState = initialState;
+    this.viewEl = containerEl.createDiv();
   }
 
   /**
@@ -72,7 +78,7 @@ export class PagedQueryComponent extends ComponentEx {
     const maybeRefresh = this.maybeRefresh.bind(this);
     this.registerEvent(this.params.api.app.workspace.on('dataview:refresh-views' as 'quit', maybeRefresh));
     // A view that was hidden when the vault changed is brought up to date when it is shown.
-    this.register(this.params.containerEl.onNodeInserted(maybeRefresh));
+    this.register(this.viewEl.onNodeInserted(maybeRefresh));
   }
 
   /**
@@ -83,18 +89,18 @@ export class PagedQueryComponent extends ComponentEx {
   }
 
   private createPagedView(value: DataviewQueryResult): PagedViewComponent<unknown> {
-    const { containerEl, pagerPlacement, pageSizes, renderList, renderTable, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults } = this.params;
+    const { pagerPlacement, pageSizes, renderList, renderTable, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults } = this.params;
     const { initialState } = this;
     this.initialState = withoutPagerStates(initialState);
     const renderPage: RenderPage<unknown> = value.type === 'table'
       ? (pageItems, pageEl, component): Promise<void> => renderTable(value.headers, pageItems as unknown[][], pageEl, component)
       : (pageItems, pageEl, component): Promise<void> => renderList(pageItems, pageEl, component);
-    return new PagedViewComponent({ containerEl, initialState, pagerPlacement, pageSizes, renderPage, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults });
+    return new PagedViewComponent({ containerEl: this.viewEl, initialState, pagerPlacement, pageSizes, renderPage, shouldScrollToTopOnPageChange, shouldShowPagerForShortResults });
   }
 
   private maybeRefresh(): void {
-    const { api, containerEl } = this.params;
-    if (api.index.revision === this.lastRevision || !containerEl.isShown() || !api.settings.refreshEnabled) {
+    const { api } = this.params;
+    if (api.index.revision === this.lastRevision || !this.viewEl.isShown() || !api.settings.refreshEnabled) {
       return;
     }
     this.lastRevision = api.index.revision;
@@ -115,11 +121,11 @@ export class PagedQueryComponent extends ComponentEx {
       this.fallbackComponent = null;
     }
     this.resultType = null;
-    this.params.containerEl.empty();
+    this.viewEl.empty();
   }
 
   private async run(): Promise<void> {
-    const { api, containerEl, filePath, renderFallback, source } = this.params;
+    const { api, filePath, renderFallback, source } = this.params;
     const result = await api.query(source, filePath);
     if (this.isUnloaded()) {
       // The container may already hold the view of a later run.
@@ -130,7 +136,7 @@ export class PagedQueryComponent extends ComponentEx {
       this.reset();
       this.initialState = withoutPagerStates(this.initialState);
       this.fallbackComponent = this.addChild(new Component());
-      await renderFallback(containerEl, this.fallbackComponent);
+      await renderFallback(this.viewEl, this.fallbackComponent);
       return;
     }
 
