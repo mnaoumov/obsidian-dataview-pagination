@@ -4,7 +4,7 @@ Every setting `Dataview Pagination` stores, listed by the **key it is written un
 
 Find them in Obsidian under **Settings → Community plugins → `Dataview Pagination`**.
 
-```code-button
+```codescript-toolkit-button
 ---
 caption: Open the plugin's settings
 ---
