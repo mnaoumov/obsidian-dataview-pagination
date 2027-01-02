@@ -117,6 +117,15 @@ dv.table(['Number'], Array.from({ length: ${String(LONG_ITEM_COUNT)} }, (_, inde
 \`\`\`
 `;
 
+// Both views share the block's container with the tall element above them, so the top of the block is far from either view.
+const SCRIPT_BELOW_OUTPUT_NOTE_CONTENT = `\`\`\`dataviewjs
+const numbers = Array.from({ length: ${String(ITEM_COUNT)} }, (_, index) => index + 1);
+dv.container.createDiv({ attr: { style: 'height: 3000px' } });
+dv.table(['Number'], numbers.map((value) => [value]));
+dv.list(numbers);
+\`\`\`
+`;
+
 const INLINE_NOTE_CONTENT = `Inline: \`$= dv.table(['Number'], Array.from({ length: ${String(ITEM_COUNT)} }, (_, index) => [index + 1]))\`\n`;
 
 const FILLER_LINE_COUNT = 80;
@@ -288,26 +297,34 @@ describe('paging real Dataview views', () => {
       await clickNextButton();
       expect(await waitForFirstCell(String(PAGE_SIZE + 1))).toBe(String(PAGE_SIZE + 1));
 
-      const position = await pollInObsidian({
-        poll: ({ app }): ViewTopPosition => {
-          const readingViewEl = app.workspace.getMostRecentLeaf()?.view.containerEl.querySelector<HTMLElement>(':scope .markdown-reading-view .markdown-preview-view');
-          const viewEl = readingViewEl?.querySelector(':scope .dataview-pagination-content')?.parentElement;
-          const visibleRect = readingViewEl?.getBoundingClientRect();
-          return {
-            scrollTop: readingViewEl?.scrollTop ?? 0,
-            viewTop: viewEl?.getBoundingClientRect().top ?? NaN,
-            visibleBottom: visibleRect?.bottom ?? 0,
-            visibleTop: visibleRect?.top ?? 0
-          };
-        },
-        timeoutInMilliseconds: POLL_TIMEOUT_IN_MILLISECONDS,
-        timeoutMessage: 'the view top to scroll into sight',
-        until: ({ viewTop, visibleBottom, visibleTop }) => viewTop >= visibleTop - 1 && viewTop < visibleBottom,
-        vaultPath: vaultPath()
-      });
+      const position = await waitForViewTop();
       expect(position.viewTop).toBeGreaterThanOrEqual(position.visibleTop - 1);
       expect(position.viewTop).toBeLessThan(position.visibleBottom);
       expect(position.scrollTop).toBeGreaterThan(0);
+    } finally {
+      await editSettings({ shouldScrollToTopOnPageChange: false });
+    }
+  });
+
+  it('scrolls to the view itself when it stands below other output of its dataviewjs block', { timeout: TEST_TIMEOUT_IN_MILLISECONDS }, async () => {
+    const firstPageSummary = `Page 1 of 5, total items: ${String(ITEM_COUNT)}`;
+    const secondPageSummary = `Page 2 of 5, total items: ${String(ITEM_COUNT)}`;
+    await editSettings({ shouldScrollToTopOnPageChange: true });
+    try {
+      await openNote('Scroll below output.md', SCRIPT_BELOW_OUTPUT_NOTE_CONTENT);
+      await waitForAllSummaries([firstPageSummary, firstPageSummary]);
+
+      await clickNextButton(0);
+      await waitForAllSummaries([secondPageSummary, firstPageSummary]);
+      const tablePosition = await waitForViewTop(0);
+      expect(tablePosition.viewTop).toBeGreaterThanOrEqual(tablePosition.visibleTop - 1);
+      expect(tablePosition.viewTop).toBeLessThan(tablePosition.visibleBottom);
+
+      await clickNextButton(1);
+      await waitForAllSummaries([secondPageSummary, secondPageSummary]);
+      const listPosition = await waitForViewTop(1);
+      expect(listPosition.viewTop).toBeGreaterThanOrEqual(listPosition.visibleTop - 1);
+      expect(listPosition.viewTop).toBeLessThan(listPosition.visibleBottom);
     } finally {
       await editSettings({ shouldScrollToTopOnPageChange: false });
     }
@@ -815,6 +832,33 @@ async function waitForSummary(expectedSummary: string): Promise<string> {
     timeoutInMilliseconds: POLL_TIMEOUT_IN_MILLISECONDS,
     timeoutMessage: `the pager to read ${expectedSummary}`,
     until: (text) => text === expectedSummary,
+    vaultPath: vaultPath()
+  });
+}
+
+/**
+ * Waits until the top of a view is in sight in the reading view.
+ *
+ * @param viewIndex - Which paged view of the note, counted from 0.
+ * @returns Where the top of the view is, and what part of the note is visible.
+ */
+async function waitForViewTop(viewIndex = 0): Promise<ViewTopPosition> {
+  return pollInObsidian({
+    input: { index: viewIndex },
+    poll: ({ app, index }): ViewTopPosition => {
+      const readingViewEl = app.workspace.getMostRecentLeaf()?.view.containerEl.querySelector<HTMLElement>(':scope .markdown-reading-view .markdown-preview-view');
+      const contentEl = readingViewEl?.querySelectorAll(':scope .dataview-pagination-content')[index];
+      const visibleRect = readingViewEl?.getBoundingClientRect();
+      return {
+        scrollTop: readingViewEl?.scrollTop ?? 0,
+        viewTop: contentEl?.getBoundingClientRect().top ?? NaN,
+        visibleBottom: visibleRect?.bottom ?? 0,
+        visibleTop: visibleRect?.top ?? 0
+      };
+    },
+    timeoutInMilliseconds: POLL_TIMEOUT_IN_MILLISECONDS,
+    timeoutMessage: 'the view top to scroll into sight',
+    until: ({ viewTop, visibleBottom, visibleTop }) => viewTop >= visibleTop - 1 && viewTop < visibleBottom,
     vaultPath: vaultPath()
   });
 }
