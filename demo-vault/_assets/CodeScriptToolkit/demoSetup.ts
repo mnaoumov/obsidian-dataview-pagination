@@ -1,6 +1,6 @@
 import type { App } from 'obsidian';
 
-// Shared code for every `code-button` in this vault, so each note's button stays a one-liner.
+// Shared code for every `codescript-toolkit-button` in this vault, so each note's button stays a one-liner.
 //
 // The plugin id has to match `manifest.json` exactly.
 const PLUGIN_ID = 'dataview-pagination';
